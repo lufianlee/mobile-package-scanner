@@ -74,5 +74,26 @@
       status.innerHTML = `<span class="error">실패: ${err.message}</span>`;
     }
   });
+
+  document.querySelectorAll('.rescan-link').forEach(link => {
+    link.addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      const id = link.dataset.scan;
+      if (!confirm(`scan #${id}을 재분석합니다. 기존 결과는 모두 지워집니다.`)) return;
+      const orig = link.textContent;
+      link.textContent = '재스캔 중...';
+      try {
+        const r = await fetch(`/scan/${id}/rescan`, { method: 'POST' });
+        if (!r.ok) {
+          const t = await r.text();
+          throw new Error(`HTTP ${r.status}: ${t}`);
+        }
+        location.href = `/scan/${id}`;
+      } catch (e) {
+        link.textContent = orig;
+        alert('실패: ' + e.message);
+      }
+    });
+  });
 </script>
 {% endblock %}
