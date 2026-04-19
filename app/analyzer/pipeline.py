@@ -15,8 +15,11 @@ from app.analyzer import (
     android_libs,
     applink,
     appx,
+    arsc_resolver,
+    backup_rules,
     code_sast,
     dependencies,
+    file_provider,
     hardcoded_files,
     ios,
     ios_ats,
@@ -252,23 +255,74 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
     ]
 
     # ---- new analyzers ----
+    parsed_apk = getattr(app, "_apk", None)
     xml_root = None
-    try:
-        from androguard.core.apk import APK as _APK
-        xml_root = _APK(str(base_apk)).get_android_manifest_xml()
-    except Exception as e:
-        log.warning("manifest xml reload failed: %s", e)
+    if parsed_apk is not None:
+        try:
+            xml_root = parsed_apk.get_android_manifest_xml()
+        except Exception as e:
+            log.warning("manifest xml reload from cached APK failed: %s", e)
+    if xml_root is None:
+        try:
+            from androguard.core.apk import APK as _APK
+            parsed_apk = _APK(str(base_apk))
+            xml_root = parsed_apk.get_android_manifest_xml()
+        except Exception as e:
+            log.warning("manifest xml reload failed: %s", e)
 
-    ms_findings = manifest_security.analyze_manifest(xml_root, app.package_name)
+    # ARSC resolver — foundation for resolving @refs throughout
+    resolver = arsc_resolver.ArscResolver(parsed_apk) if parsed_apk is not None else None
+
+    # Resolve deep-links via resolver (schemes/hosts may be @refs)
+    deep_links_inv = android_libs.deep_links(xml_root)
+    if resolver is not None:
+        for dl in deep_links_inv:
+            dl["schemes"] = [resolver.resolve(s) for s in dl.get("schemes", [])]
+            dl["hosts"]   = [resolver.resolve(h) for h in dl.get("hosts", [])]
+            dl["paths"]   = [resolver.resolve(p) for p in dl.get("paths", [])]
+
+    ms_findings = manifest_security.analyze_manifest(xml_root, app.package_name,
+                                                     resolver=resolver)
+    manifest_meta = manifest_security.collect_metadata(xml_root, resolver=resolver)
     perms_classified = permissions_db.classify(app.permissions)
     nsc_result = network_security.analyze_all(extract_to)
-    deep_links_inv = android_libs.deep_links(xml_root)
+    backup_result = backup_rules.analyze(xml_root, resolver)
+    file_provider_result = file_provider.analyze(xml_root, resolver)
     libs_inv = android_libs.inventory(all_apks)
     cert_info = android_cert.analyze_certificates(str(base_apk))
     tracker_hits = trackers.detect(dex_strings + [str(p) for p in files])
     api_hits = sensitive_api.detect(dex_strings)
     hard_files = hardcoded_files.detect(extract_to)
     hard_files_findings = hardcoded_files.findings_from(hard_files)
+
+    # Resolved meta-data values → feed through regex scanner so hidden Kakao
+    # keys, Firebase app IDs, etc. surface as real findings.
+    resolved_md_cands: list[Candidate] = []
+    resolved_md_secrets: list[dict] = []
+    for md in manifest_meta.get("meta_data", []):
+        name = md.get("name") or ""
+        resolved_val = md.get("resolved") or md.get("raw") or ""
+        if not name or not isinstance(resolved_val, str) or not resolved_val:
+            continue
+        if resolved_val.startswith("@") or resolved_val.startswith("res/"):
+            continue
+        # Build a synthetic "key = value" line so the regex scanner's
+        # _extract_key_before() gives us the proper key context.
+        synthetic_line = f'{name} = "{resolved_val}"'
+        hits = scan_text(synthetic_line, f"manifest://meta-data/{name}", rules)
+        resolved_md_cands.extend(hits)
+        # Also record as a high-signal finding even if no regex rule matches,
+        # when the key name strongly suggests a secret.
+        lower = name.lower()
+        if any(tok in lower for tok in ("key", "secret", "token", "app_id",
+                                         "appid", "app.key", "sdk.key")):
+            resolved_md_secrets.append({
+                "meta_name": name,
+                "value": resolved_val,
+                "length": len(resolved_val),
+                "source": "android_manifest_meta_data",
+            })
+    regex_cands.extend(resolved_md_cands)
     # Indicators: tag DEX strings + each text file with their source label
     indicator_input: list[tuple[str, str]] = [("dex://strings", s) for s in dex_strings]
     for fp in files[:2000]:
@@ -306,7 +360,9 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
             "receivers": app.receivers,
             "providers": app.providers,
         },
-        manifest_security=ms_findings + hard_files_findings,
+        manifest_security=ms_findings + hard_files_findings
+                          + backup_result.get("findings", [])
+                          + file_provider_result.get("findings", []),
         permissions=perms_classified,
         network_security_config=nsc_result,
         deep_links=deep_links_inv,
@@ -321,6 +377,10 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
         perm_code_map=perm_code,
         dependencies=deps_result,
         applink_results=applink_result,
+        backup_rules=backup_result,
+        file_provider=file_provider_result,
+        manifest_metadata=manifest_meta,
+        resolved_metadata_secrets=resolved_md_secrets,
     )
 
     # ---- L3 LLM filter ----

@@ -163,7 +163,12 @@ def prepare_android_input(input_path: Path, workdir: Path) -> tuple[Path, list[P
 
 
 def parse_apk(apk_path: Path) -> AndroidApp:
-    """Parse APK metadata and extract DEX strings using androguard."""
+    """Parse APK metadata and extract DEX strings using androguard.
+
+    On success the returned AndroidApp has an `_apk` attribute (private) holding
+    the underlying androguard APK instance so downstream analyzers (resolver,
+    certs, backup rules) can reuse the parsed state instead of re-opening.
+    """
     try:
         from androguard.core.apk import APK
     except ImportError as e:
@@ -180,6 +185,12 @@ def parse_apk(apk_path: Path) -> AndroidApp:
     except Exception as e:
         log.warning("manifest XML parse failed: %s", e)
 
+    # activity + activity-alias are treated as one pool for exported analysis
+    activities = _components_from_manifest(xml_root, "activity")
+    aliases = _components_from_manifest(xml_root, "activity-alias")
+    for alias in aliases:
+        alias["is_alias"] = True
+
     app = AndroidApp(
         package_name=a.get_package() or "",
         app_name=(a.get_app_name() or "") if hasattr(a, "get_app_name") else "",
@@ -187,13 +198,16 @@ def parse_apk(apk_path: Path) -> AndroidApp:
         version_code=str(a.get_androidversion_code() or ""),
         main_activity=a.get_main_activity() or "",
         permissions=sorted(set(a.get_permissions() or [])),
-        activities=_components_from_manifest(xml_root, "activity"),
+        activities=activities + aliases,
         services=_components_from_manifest(xml_root, "service"),
         receivers=_components_from_manifest(xml_root, "receiver"),
         providers=_components_from_manifest(xml_root, "provider"),
         min_sdk=str(a.get_min_sdk_version() or ""),
         target_sdk=str(a.get_target_sdk_version() or ""),
     )
+    # Attach the parsed APK instance so downstream analyzers (arsc_resolver,
+    # backup_rules, file_provider) can reuse it without re-opening the file.
+    app._apk = a  # type: ignore[attr-defined]
 
     try:
         for dex_bytes in a.get_all_dex():

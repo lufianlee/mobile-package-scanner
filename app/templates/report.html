@@ -403,6 +403,114 @@
 </section>
 {% endif %}
 
+{# -------- Resolved meta-data secrets (Phase 4: ARSC resolver) -------- #}
+{% if scan.resolved_metadata_secrets %}
+<section class="card">
+  <h3>매니페스트 meta-data에서 발견된 비밀/키 <span class="badge-llm">resolver</span>
+      · {{ scan.resolved_metadata_secrets|length }}건</h3>
+  <p class="hint">resource reference(<code>@7F...</code>)를 ARSC에서 resolve한 결과입니다.
+     이전 phases에선 이 값이 opaque ID로 남아있었습니다.</p>
+  <table>
+    <thead><tr><th>meta-data name</th><th>value (resolved)</th><th>길이</th></tr></thead>
+    <tbody>
+    {% for s in scan.resolved_metadata_secrets %}
+      <tr>
+        <td class="mono">{{ s.meta_name }}</td>
+        <td class="mono raw-value">{{ s.value }}</td>
+        <td>{{ s.length }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{# -------- Backup policy -------- #}
+{% if scan.backup_rules and (scan.backup_rules.data_extraction_rules or scan.backup_rules.full_backup_content or scan.backup_rules.findings) %}
+<section class="card">
+  <h3>백업 정책 (dataExtractionRules / fullBackupContent)</h3>
+  {% if scan.backup_rules.data_extraction_rules %}<p class="mono">data-extraction: {{ scan.backup_rules.data_extraction_rules }}</p>{% endif %}
+  {% if scan.backup_rules.full_backup_content %}<p class="mono">full-backup: {{ scan.backup_rules.full_backup_content }}</p>{% endif %}
+  {% for f in scan.backup_rules.findings %}
+    <article class="finding severity-{{ f.severity }}">
+      <h4><span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}
+        {% if f.cwe %}<span class="cwe">{{ f.cwe }}</span>{% endif %}</h4>
+      <p>{{ f.description }}</p>
+      {% if f.remediation %}<p class="kv"><strong>조치</strong> · {{ f.remediation }}</p>{% endif %}
+      {% if f.evidence %}<ul class="evidence">{% for e in f.evidence %}<li class="mono">{{ e }}</li>{% endfor %}</ul>{% endif %}
+    </article>
+  {% endfor %}
+  {% if scan.backup_rules.policy %}
+  <details><summary>파싱된 정책 구조</summary>
+    <pre class="mono">{{ scan.backup_rules.policy | tojson(indent=2) }}</pre>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
+{# -------- FileProvider paths -------- #}
+{% if scan.file_provider and (scan.file_provider.providers or scan.file_provider.findings) %}
+<section class="card">
+  <h3>FileProvider 경로 분석 · {{ scan.file_provider.providers|length }}개 provider</h3>
+  {% for f in scan.file_provider.findings %}
+    <article class="finding severity-{{ f.severity }}">
+      <h4><span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}
+        <span class="cwe">{{ f.cwe }}</span></h4>
+      <p>{{ f.description }}</p>
+      {% if f.remediation %}<p class="kv"><strong>조치</strong> · {{ f.remediation }}</p>{% endif %}
+      {% if f.evidence %}<ul class="evidence">{% for e in f.evidence %}<li class="mono">{{ e }}</li>{% endfor %}</ul>{% endif %}
+    </article>
+  {% endfor %}
+  {% for p in scan.file_provider.providers %}
+  <details><summary>{{ p.name }} ({{ p.authorities }})</summary>
+    <p class="mono">resource: {{ p.resource_path or p.resource_ref }}</p>
+    {% if p.paths %}
+    <ul>{% for pp in p.paths %}<li class="mono">&lt;{{ pp.tag }} name="{{ pp.name }}" path="{{ pp.path }}"/&gt;</li>{% endfor %}</ul>
+    {% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+
+{# -------- Manifest metadata (uses-feature / queries / stamp / multi-process) -------- #}
+{% if scan.manifest_metadata and (scan.manifest_metadata.uses_features or scan.manifest_metadata.meta_data or scan.manifest_metadata.stamp_source) %}
+<section class="card">
+  <h3>매니페스트 메타데이터 요약</h3>
+  {% if scan.manifest_metadata.stamp_source %}
+  <p><strong>Play Store provenance:</strong> <code class="mono">{{ scan.manifest_metadata.stamp_source }}</code></p>
+  {% endif %}
+  {% set q = scan.manifest_metadata.queries %}
+  {% if q and (q.intents or q.packages or q.providers) %}
+  <p><strong>&lt;queries&gt;</strong>: intents={{ q.intents }} · packages={{ q.packages }} · providers={{ q.providers }}</p>
+  {% endif %}
+  {% if scan.manifest_metadata.uses_native_libraries %}
+  <p><strong>uses-native-library</strong>: {{ scan.manifest_metadata.uses_native_libraries|length }}개</p>
+  <ul>{% for u in scan.manifest_metadata.uses_native_libraries %}<li class="mono">{{ u.name }}{% if not u.required %} (optional){% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if scan.manifest_metadata.multi_process_components %}
+  <details><summary>멀티 프로세스 컴포넌트 ({{ scan.manifest_metadata.multi_process_components|length }})</summary>
+    <ul>{% for c in scan.manifest_metadata.multi_process_components %}<li class="mono">[{{ c.type }}] {{ c.name }} → process={{ c.process }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if scan.manifest_metadata.uses_features %}
+  <details><summary>uses-feature ({{ scan.manifest_metadata.uses_features|length }})</summary>
+    <ul class="cols-2">{% for u in scan.manifest_metadata.uses_features %}<li class="mono">{{ u.name }}{% if not u.required %} <span class="cat">optional</span>{% endif %}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if scan.manifest_metadata.meta_data %}
+  <details><summary>&lt;meta-data&gt; ({{ scan.manifest_metadata.meta_data|length }})</summary>
+    <table><thead><tr><th>name</th><th>raw</th><th>resolved</th></tr></thead><tbody>
+    {% for m in scan.manifest_metadata.meta_data %}
+      <tr><td class="mono">{{ m.name }}</td>
+          <td class="mono">{{ m.raw or '' }}</td>
+          <td class="mono raw-value">{{ m.resolved or '' }}</td></tr>
+    {% endfor %}
+    </tbody></table>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
 {# -------- Permission ↔ Code mapping -------- #}
 {% if scan.perm_code_map and (scan.perm_code_map.declared_unused or scan.perm_code_map.used_undeclared) %}
 <section class="card">

@@ -67,6 +67,12 @@ class Scan(SQLModel, table=True):
     source_archive: dict = Field(default_factory=dict, sa_column=Column(JSON))
     risk_dashboard: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
+    # Phase 4 additions (resolver-aware deep manifest analysis)
+    backup_rules: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    file_provider: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    manifest_metadata: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    resolved_metadata_secrets: list = Field(default_factory=list, sa_column=Column(JSON))
+
     # Secrets / LLM stage
     regex_candidates: list = Field(default_factory=list, sa_column=Column(JSON))
     entropy_candidates: list = Field(default_factory=list, sa_column=Column(JSON))

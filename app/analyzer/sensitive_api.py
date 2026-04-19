@@ -86,6 +86,51 @@ RULES: list[tuple[str, str, str, str, str, str]] = [
     ("javax/net/ssl/SSLSocket",
      "api_sslsocket_use", "info",
      "SSLSocket 직접 사용 — 검증 누락 위험", "CWE-295", ""),
+    # Integrity / anti-tampering
+    ("com/google/android/play/core/integrity",
+     "api_play_integrity", "info",
+     "Play Integrity API 사용 (무결성 검증, 권장)", "",
+     "현행 API. 서버측 토큰 검증이 제대로 구현됐는지 확인."),
+    ("com/google/android/gms/safetynet",
+     "api_safetynet", "info",
+     "SafetyNet Attestation 사용 (deprecated, Play Integrity로 이관 필요)",
+     "", "2024년부터 단계적 종료. Play Integrity API로 마이그레이션."),
+    ("android/security/keystore/StrongBoxUnavailableException",
+     "api_strongbox_aware", "info",
+     "StrongBox(HW-backed keystore) 인지 코드",
+     "", "HW-backed 키 보호가 가능한 기기에서 강한 보안 제공."),
+    # Play Billing / purchase flow
+    ("com/android/billingclient/api",
+     "api_play_billing", "info",
+     "Google Play Billing Library 사용",
+     "", "서버 측 영수증 검증이 구현됐는지 확인."),
+    # Biometric / Auth
+    ("androidx/biometric/BiometricPrompt",
+     "api_biometric_prompt", "info",
+     "BiometricPrompt 사용 (AndroidX, 권장)", "", ""),
+    ("android/hardware/fingerprint/FingerprintManager",
+     "api_fingerprint_legacy", "warning",
+     "Legacy FingerprintManager 사용 (deprecated; BiometricPrompt로 교체 필요)",
+     "CWE-1104", "androidx.biometric 라이브러리 사용 권장."),
+    # Accessibility / overlay abuse indicators
+    ("android/accessibilityservice/AccessibilityService",
+     "api_accessibility_service", "warning",
+     "AccessibilityService 사용 — 악성 앱의 대표적 남용 포인트",
+     "CWE-269", "정당성 검토 + BIND_ACCESSIBILITY_SERVICE 권한 확인."),
+    ("TYPE_APPLICATION_OVERLAY",
+     "api_overlay_window", "warning",
+     "SYSTEM_ALERT_WINDOW 오버레이 사용",
+     "CWE-1021", "Tapjacking / overlay 공격 대상. 정당성 검토."),
+    # Dynamic delivery / feature split
+    ("com/google/android/play/core/splitinstall",
+     "api_split_install", "info",
+     "Play Feature Delivery (동적 모듈 로드)",
+     "", "동적 모듈 서명 검증 체인 확인."),
+    # Deep-link processing entry points
+    ("getIntent\\(\\)\\.getData",
+     "api_intent_getdata", "info",
+     "Intent.getData() 호출 — 딥링크 데이터 처리 진입점",
+     "CWE-20", "URI 검증/validation 로직 존재 여부 확인."),
 ]
 
 
