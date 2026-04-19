@@ -319,6 +319,42 @@ Operations / authentication features (intended to be added at deployment time):
 
 ## License
 
-MIT — see `LICENSE` (TBD).
+This project is MIT licensed — see [`LICENSE`](LICENSE).
 
-Patterns and rule design inspired by [MobSF](https://github.com/MobSF/Mobile-Security-Framework-MobSF) (GPL-3.0). All YAML rules in `app/signatures/` are originally authored for this project (no MobSF rule files copied verbatim).
+### License matrix
+
+| Component | License | Shipped with source tree? | Notes |
+|---|---|---|---|
+| `app/**/*.py`, templates, CSS, `docker-compose.yml`, `Dockerfile`, `README.md`, `LICENSE` | **MIT** | ✅ yes | This project's code |
+| `app/signatures/api_keys.yaml`, `app/signatures/pii_patterns.yaml` | **MIT** | ✅ yes | Authored for this project |
+| `app/signatures/sast/android.yaml`, `android_extra.yaml`, `ios.yaml`, `ios_extra.yaml`, `niap.yaml` | **MIT** | ✅ yes | Authored for this project (patterns themselves — common security idioms documented in OWASP / CWE — are not copyrightable) |
+| `app/signatures/trackers_db.json` (curated baseline, prefixed by vendor IDs) | **MIT** | ✅ yes | Authored for this project |
+| `app/signatures/trackers_db.json` (entries with `_source: "exodus"`, added by `apka update-trackers`) | Exodus Privacy terms | ✅ yes (attribution in file) | Exodus publishes its data under its own terms — see their site |
+| `app/signatures/sast/mobsf_*.yaml` (only present after `apka update-rules`) | **GPL-3.0** | ❌ `.gitignore`d | Downloaded from MobSF on demand; each file carries an attribution header |
+| Python dependencies (FastAPI, uvicorn, SQLModel, boto3, androguard, lief, libsast, tldextract, certifi, pyyaml, jinja2, pydantic-settings) | various (MIT / Apache / BSD / LGPL) | ❌ installed via pip | See each package |
+
+### GPL-3.0 consent for `update-rules`
+
+The first real (non-`--dry-run`) invocation of `apka update-rules` requires
+`--agree-gpl-3`:
+
+```sh
+apka update-rules --pack android --dry-run          # OK, no consent needed
+apka update-rules --pack android                    # refuses with GPL notice
+apka update-rules --pack android --agree-gpl-3      # records consent + syncs
+apka update-rules --pack ios                        # subsequent runs honor stored consent
+```
+
+Consent is cached at `data/.gpl_consent`; delete that file to revoke.
+
+### Redistribution guidance
+
+| Action | GPL-3.0 impact |
+|---|---|
+| Running scans locally / on your CI | None — not a distribution |
+| Hosting the web UI as an internal SaaS | None (not "conveying" per GPL-3.0) |
+| Shipping binaries / Docker images **without** `mobsf_*.yaml` files | Remains MIT-only |
+| Shipping binaries / Docker images **with** `mobsf_*.yaml` files | Combined work becomes GPL-3.0 — you must publish the complete source under GPL-3.0 |
+
+This guidance is informational, not legal advice. If you plan to
+redistribute publicly, consult a lawyer.

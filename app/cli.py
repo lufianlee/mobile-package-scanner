@@ -16,7 +16,52 @@ import argparse
 import json
 import logging
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+
+GPL_NOTICE = """\
+────────────────────────────────────────────────────────────────────────
+  NOTICE — `update-rules` downloads GPL-3.0 licensed content
+────────────────────────────────────────────────────────────────────────
+
+Rule packs are sourced from Mobile Security Framework (MobSF), licensed
+under GNU GPL-3.0.
+
+  • Running scans / generating reports locally       → unaffected
+  • REDISTRIBUTING a bundle that INCLUDES these      → becomes a
+    synced rule files to another party                 combined work
+                                                       subject to GPL-3.0
+
+Files are saved as  app/signatures/sast/mobsf_*.yaml  with an attribution
+header, and are .gitignored to keep them out of this repository.
+
+To proceed, re-run with  --agree-gpl-3
+
+Consent will be recorded at  {consent_path}
+────────────────────────────────────────────────────────────────────────
+"""
+
+
+def _consent_path() -> Path:
+    from app.config import settings
+    return settings.data_dir / ".gpl_consent"
+
+
+def _has_consent() -> bool:
+    return _consent_path().is_file()
+
+
+def _record_consent() -> None:
+    p = _consent_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        "gpl-3.0 consent recorded at "
+        f"{datetime.now(timezone.utc).isoformat(timespec='seconds')}\n"
+        "This file authorizes `apka update-rules` to sync GPL-3.0 rule "
+        "packs from MobSF into app/signatures/sast/. Delete this file to "
+        "revoke consent.\n",
+        encoding="utf-8",
+    )
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -42,6 +87,20 @@ def _cmd_update_trackers(args) -> int:
 
 
 def _cmd_update_rules(args) -> int:
+    # GPL-3.0 consent gate: real downloads require either stored consent
+    # or an explicit --agree-gpl-3 on this invocation. --dry-run is allowed
+    # without consent because no files are written.
+    if not args.dry_run and not _has_consent():
+        if not getattr(args, "agree_gpl_3", False):
+            print(
+                GPL_NOTICE.format(consent_path=_consent_path()),
+                file=sys.stderr,
+            )
+            return 3
+        _record_consent()
+        print(f"[info] GPL-3.0 consent recorded at {_consent_path()}",
+              file=sys.stderr)
+
     from app.updaters import sast_updater
     try:
         out = sast_updater.update(args.pack, dry_run=args.dry_run)
@@ -54,7 +113,13 @@ def _cmd_update_rules(args) -> int:
 
 def _cmd_update_all(args) -> int:
     rc1 = _cmd_update_trackers(args)
-    rc2 = _cmd_update_rules(argparse.Namespace(pack="all", dry_run=args.dry_run))
+    rc2 = _cmd_update_rules(
+        argparse.Namespace(
+            pack="all",
+            dry_run=args.dry_run,
+            agree_gpl_3=getattr(args, "agree_gpl_3", False),
+        )
+    )
     return rc1 or rc2
 
 
@@ -112,14 +177,27 @@ def build_parser() -> argparse.ArgumentParser:
     pt.add_argument("--dry-run", action="store_true")
     pt.set_defaults(func=_cmd_update_trackers)
 
-    pr = sub.add_parser("update-rules",
-                        help="Refresh SAST rule packs from upstream (default: MobSF GPL-3.0)")
+    pr = sub.add_parser(
+        "update-rules",
+        help="Refresh SAST rule packs from MobSF upstream (GPL-3.0 — see --help)",
+        description="Downloads MobSF rule packs (GPL-3.0). First real run "
+                    "requires --agree-gpl-3 to confirm the license terms; "
+                    "consent is then cached under data/.gpl_consent.",
+    )
     pr.add_argument("--pack", choices=["android", "ios", "niap", "all"], default="all")
-    pr.add_argument("--dry-run", action="store_true")
+    pr.add_argument("--dry-run", action="store_true",
+                    help="Fetch but don't write; skips the GPL consent check.")
+    pr.add_argument("--agree-gpl-3", action="store_true",
+                    dest="agree_gpl_3",
+                    help="Confirm you understand the downloaded rule files "
+                         "are GPL-3.0 and that redistributing them would "
+                         "make the combined work GPL-3.0.")
     pr.set_defaults(func=_cmd_update_rules)
 
     pa = sub.add_parser("update-all", help="update-trackers + update-rules")
     pa.add_argument("--dry-run", action="store_true")
+    pa.add_argument("--agree-gpl-3", action="store_true",
+                    dest="agree_gpl_3")
     pa.set_defaults(func=_cmd_update_all)
 
     cc = sub.add_parser("cache-clear", help="Remove all Bedrock response cache files")

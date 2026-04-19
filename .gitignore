@@ -31,3 +31,10 @@ node_modules/
 
 # Reference / vendored upstream sources (kept locally for design lookup, not shipped)
 reference/
+
+# GPL-3.0 licensed rule packs synced from MobSF via `apka update-rules`.
+# We do NOT redistribute these with our source tree to avoid turning the
+# combined work into a GPL-3.0 derivative. Users run update-rules locally
+# and the files land here; keep them out of git.
+app/signatures/sast/mobsf_*.yaml
+data/.gpl_consent
