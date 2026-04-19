@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <a href="/"><h1>{{ app_name }}</h1></a>
+    <nav>
+      <a href="/">업로드 / 최근 스캔</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer>
+    <small>로컬 분석 도구 · 업로드 파일 및 추출 산출물은 즉시 임시 디렉터리에서 삭제됨</small>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import hashlib
+import logging
+import shutil
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    File,
+    HTTPException,
+    Request,
+    UploadFile,
+)
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlmodel import Session, select
+
+from app.analyzer.pipeline import detect_platform, run_scan
+from app.config import settings
+from app.db import engine, init_db
+from app.models import Scan, ScanStatus
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+log = logging.getLogger("apka")
+
+BASE_DIR = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+templates.env.globals["app_name"] = settings.app_name
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    log.info(
+        "%s started — bedrock_enabled=%s region=%s model=%s",
+        settings.app_name,
+        settings.bedrock_enabled,
+        settings.bedrock_region,
+        settings.bedrock_model_id,
+    )
+    yield
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+
+@app.get("/", response_class=HTMLResponse)
+def index(request: Request):
+    with Session(engine) as s:
+        recent = s.exec(
+            select(Scan).order_by(Scan.created_at.desc()).limit(20)
+        ).all()
+    return templates.TemplateResponse(
+        request,
+        "upload.html",
+        {"recent": recent},
+    )
+
+
+@app.post("/upload")
+async def upload(
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No filename provided")
+    try:
+        platform = detect_platform(file.filename)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    suffix = Path(file.filename).suffix
+    tmp_path = settings.uploads_dir / f".tmp-{hashlib.sha1(file.filename.encode()).hexdigest()[:8]}{suffix}"
+    h = hashlib.sha256()
+    size = 0
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+
+    try:
+        with tmp_path.open("wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds {settings.max_upload_mb} MB limit",
+                    )
+                h.update(chunk)
+                out.write(chunk)
+    except HTTPException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    except OSError as e:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=f"upload write failed: {e}") from e
+
+    sha256 = h.hexdigest()
+    dest = settings.uploads_dir / f"{sha256}{suffix}"
+
+    try:
+        if dest.exists():
+            tmp_path.unlink(missing_ok=True)
+        else:
+            shutil.move(str(tmp_path), str(dest))
+    except OSError as e:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=f"upload finalize failed: {e}") from e
+
+    with Session(engine) as s:
+        existing = s.exec(select(Scan).where(Scan.sha256 == sha256)).first()
+        if existing and existing.status != ScanStatus.FAILED:
+            return {
+                "scan_id": existing.id,
+                "sha256": sha256,
+                "reused": True,
+                "status": existing.status,
+            }
+        if existing:
+            existing.status = ScanStatus.PENDING
+            existing.error = None
+            scan = existing
+        else:
+            scan = Scan(
+                sha256=sha256,
+                filename=file.filename,
+                platform=platform,
+                size_bytes=size,
+                status=ScanStatus.PENDING,
+            )
+        s.add(scan)
+        s.commit()
+        s.refresh(scan)
+        scan_id = scan.id
+
+    background.add_task(run_scan, scan_id)
+    return {"scan_id": scan_id, "sha256": sha256, "reused": False, "status": "pending"}
+
+
+@app.get("/scan/{scan_id}", response_class=HTMLResponse)
+def scan_detail(scan_id: int, request: Request):
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+    return templates.TemplateResponse(
+        request,
+        "report.html",
+        {"scan": scan},
+    )
+
+
+@app.get("/api/scan/{scan_id}")
+def scan_json(scan_id: int):
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+        return scan
+
+
+@app.get("/api/scan/{scan_id}/status")
+def scan_status(scan_id: int):
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+        return {
+            "id": scan.id,
+            "status": scan.status,
+            "error": scan.error,
+            "completed_at": scan.completed_at,
+        }
+
+
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok", "app": settings.app_name}

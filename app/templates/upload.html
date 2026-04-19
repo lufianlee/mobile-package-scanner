@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section class="card">
+  <h2>APK / IPA 업로드</h2>
+  <form id="upload-form" enctype="multipart/form-data">
+    <input type="file" name="file" accept=".apk,.xapk,.ipa" required>
+    <button type="submit">분석 시작</button>
+  </form>
+  <p class="hint">
+    파일은 SHA-256 해시로 식별됩니다. 동일 해시 재업로드 시 기존 결과를 재사용하며,
+    실패한 스캔은 재실행됩니다. 분석 파이프라인: 정규식(L1) + 엔트로피(L2) → Bedrock Claude Sonnet 후보 필터(L3).
+  </p>
+  <div id="status" role="status" aria-live="polite"></div>
+</section>
+
+<section class="card">
+  <h2>최근 스캔</h2>
+  {% if recent %}
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th><th>파일</th><th>플랫폼</th><th>패키지</th>
+        <th>상태</th><th>생성</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for s in recent %}
+      <tr>
+        <td>{{ s.id }}</td>
+        <td class="ellipsis">{{ s.filename }}</td>
+        <td>{{ s.platform.value if s.platform.value is defined else s.platform }}</td>
+        <td class="mono ellipsis">{{ s.package_name or '-' }}</td>
+        <td><span class="status status-{{ s.status.value if s.status.value is defined else s.status }}">{{ s.status.value if s.status.value is defined else s.status }}</span></td>
+        <td>{{ s.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td><a class="btn-link" href="/scan/{{ s.id }}">리포트 →</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="hint">아직 스캔 이력이 없습니다.</p>
+  {% endif %}
+</section>
+
+<script>
+  const form = document.getElementById('upload-form');
+  const status = document.getElementById('status');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    status.textContent = '업로드 중...';
+    try {
+      const fd = new FormData(form);
+      const resp = await fetch('/upload', { method: 'POST', body: fd });
+      if (!resp.ok) {
+        const detail = await resp.text();
+        throw new Error(detail || resp.statusText);
+      }
+      const data = await resp.json();
+      status.innerHTML =
+        `업로드 완료 (scan #${data.scan_id}, reused=${data.reused}). ` +
+        `<a href="/scan/${data.scan_id}">리포트 보기 →</a>`;
+    } catch (err) {
+      status.innerHTML = `<span class="error">실패: ${err.message}</span>`;
+    }
+  });
+</script>
+{% endblock %}

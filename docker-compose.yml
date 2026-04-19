@@ -1,0 +1,26 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      APKA_DATA_DIR: /data
+      APKA_BEDROCK_ENABLED: "${APKA_BEDROCK_ENABLED:-true}"
+      APKA_BEDROCK_REGION: "${APKA_BEDROCK_REGION:-us-east-1}"
+      APKA_BEDROCK_MODEL_ID: "${APKA_BEDROCK_MODEL_ID:-us.anthropic.claude-sonnet-4-5-20250929-v1:0}"
+      AWS_PROFILE: "${AWS_PROFILE:-default}"
+      AWS_REGION: "${APKA_BEDROCK_REGION:-us-east-1}"
+      # Forward Bedrock API key from host shell (export in ~/.zshrc).
+      # boto3 (>=1.40) auto-uses this as bearer token for bedrock-runtime.
+      AWS_BEARER_TOKEN_BEDROCK: "${AWS_BEARER_TOKEN_BEDROCK:-}"
+    volumes:
+      - ./data:/data
+      # Local dev only: mount host AWS credentials read-only.
+      # In production, drop this mount and rely on a Task / Instance Role.
+      - ${HOME}/.aws:/root/.aws:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://localhost:8000/healthz').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

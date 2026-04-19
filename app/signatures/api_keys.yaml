@@ -1,0 +1,110 @@
+# Layer-1 regex signatures for cloud / SaaS API keys & credentials.
+# Designed as recall-leaning candidates; the LLM (L3) does precision filtering.
+rules:
+  - id: aws_access_key
+    category: aws_key
+    description: "AWS Access Key ID"
+    pattern: 'AKIA[0-9A-Z]{16}'
+    severity: high
+
+  - id: aws_sts_session_key
+    category: aws_key
+    description: "AWS STS temporary key"
+    pattern: 'ASIA[0-9A-Z]{16}'
+    severity: high
+
+  - id: google_api_key
+    category: gcp_key
+    description: "Google / Firebase API key"
+    pattern: 'AIza[0-9A-Za-z_\-]{35}'
+    severity: high
+
+  - id: google_oauth_token
+    category: gcp_oauth
+    description: "Google OAuth access token"
+    pattern: 'ya29\.[0-9A-Za-z_\-]{20,}'
+    severity: high
+
+  - id: github_pat
+    category: github_token
+    description: "GitHub personal access token (fine-grained or classic)"
+    pattern: 'gh[pousr]_[A-Za-z0-9]{36,}'
+    severity: high
+
+  - id: slack_token
+    category: slack_token
+    description: "Slack API token"
+    pattern: 'xox[baprs]-[0-9A-Za-z\-]{10,}'
+    severity: high
+
+  - id: stripe_secret_live
+    category: stripe_key
+    description: "Stripe live secret key"
+    pattern: 'sk_live_[0-9A-Za-z]{24,}'
+    severity: critical
+
+  - id: stripe_publishable_live
+    category: stripe_key
+    description: "Stripe live publishable key"
+    pattern: 'pk_live_[0-9A-Za-z]{24,}'
+    severity: medium
+
+  - id: stripe_test_key
+    category: stripe_key
+    description: "Stripe test key"
+    pattern: '(?:sk|pk|rk)_test_[0-9A-Za-z]{24,}'
+    severity: low
+
+  - id: jwt_token
+    category: jwt
+    description: "JSON Web Token"
+    pattern: 'eyJ[A-Za-z0-9_=\-]+\.eyJ[A-Za-z0-9_=\-]+\.[A-Za-z0-9_.+/=\-]+'
+    severity: medium
+
+  - id: private_key_pem
+    category: private_key
+    description: "PEM private key header"
+    pattern: '-----BEGIN (?:RSA |OPENSSH |EC |DSA |PGP )?PRIVATE KEY-----'
+    severity: critical
+
+  - id: basic_auth_url
+    category: credential_in_url
+    description: "HTTP basic auth credentials embedded in URL"
+    pattern: '[a-z][a-z0-9+\-.]*://[^\s:/?#]+:[^\s@/?#]+@'
+    severity: high
+
+  - id: square_access_token
+    category: square_token
+    description: "Square OAuth / personal access token"
+    pattern: 'sq0(?:atp|csp)-[0-9A-Za-z_\-]{22,}'
+    severity: high
+
+  - id: twilio_api_key
+    category: twilio_key
+    description: "Twilio API key (SK...)"
+    pattern: 'SK[0-9a-fA-F]{32}'
+    severity: high
+
+  - id: sendgrid_api_key
+    category: sendgrid_key
+    description: "SendGrid API key"
+    pattern: 'SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}'
+    severity: high
+
+  - id: mailgun_api_key
+    category: mailgun_key
+    description: "Mailgun API key"
+    pattern: 'key-[0-9a-f]{32}'
+    severity: high
+
+  - id: kakao_app_key
+    category: kakao_key
+    description: "Kakao app key candidate (32 hex)"
+    pattern: '\b[0-9a-f]{32}\b'
+    severity: low
+
+  - id: naver_client_secret
+    category: naver_key
+    description: "Naver client secret candidate"
+    pattern: '\bnaver[_\-]?(?:client[_\-]?)?secret\b\s*[:=]\s*["''][A-Za-z0-9]{8,32}["'']'
+    severity: medium

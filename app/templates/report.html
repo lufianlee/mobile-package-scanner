@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block title %}Scan #{{ scan.id }} · {{ scan.filename }}{% endblock %}
+{% block content %}
+
+{% set status_value = scan.status.value if scan.status.value is defined else scan.status %}
+
+<section class="card">
+  <div class="report-header">
+    <div>
+      <h2>{{ scan.app_name or scan.filename }}</h2>
+      <p class="mono">{{ scan.package_name or '-' }} · v{{ scan.version or '-' }}</p>
+    </div>
+    <span class="status status-{{ status_value }} status-lg">{{ status_value }}</span>
+  </div>
+
+  <dl class="meta">
+    <dt>플랫폼</dt><dd>{{ scan.platform.value if scan.platform.value is defined else scan.platform }}</dd>
+    <dt>SHA-256</dt><dd class="mono">{{ scan.sha256 }}</dd>
+    <dt>크기</dt><dd>{{ "%.2f"|format(scan.size_bytes / 1048576) }} MB</dd>
+    <dt>생성</dt><dd>{{ scan.created_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</dd>
+    {% if scan.completed_at %}
+    <dt>완료</dt><dd>{{ scan.completed_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</dd>
+    {% endif %}
+  </dl>
+
+  {% if scan.error %}
+    <p class="error"><strong>오류:</strong> {{ scan.error }}</p>
+  {% endif %}
+</section>
+
+{% if scan.llm_summary %}
+<section class="card">
+  <h3>경영진 요약 <span class="badge-llm">LLM</span></h3>
+  <p class="summary">{{ scan.llm_summary }}</p>
+</section>
+{% endif %}
+
+{% if scan.structural_findings %}
+<section class="card">
+  <h3>구조적 취약점 <span class="badge-llm">LLM</span> · {{ scan.structural_findings|length }}건</h3>
+  {% for f in scan.structural_findings %}
+    <article class="finding severity-{{ f.severity }}">
+      <h4>
+        <span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span>
+        {{ f.title }}
+        {% if f.cwe %}<span class="cwe">{{ f.cwe }}</span>{% endif %}
+        {% if f.category %}<span class="cat">{{ f.category }}</span>{% endif %}
+      </h4>
+      <p>{{ f.description }}</p>
+      {% if f.exploit_scenario %}
+      <p class="kv"><strong>공격 시나리오</strong> · {{ f.exploit_scenario }}</p>
+      {% endif %}
+      {% if f.remediation %}
+      <p class="kv"><strong>조치 방안</strong> · {{ f.remediation }}</p>
+      {% endif %}
+      {% if f.evidence %}
+      <ul class="evidence">
+        {% for e in f.evidence %}<li class="mono">{{ e }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h3>확정된 Secret / PII <span class="badge-llm">LLM 필터링</span> · {{ scan.confirmed_secrets|length }}건</h3>
+  {% if scan.confirmed_secrets %}
+  <table>
+    <thead>
+      <tr>
+        <th>카테고리</th><th>key=value</th><th>위치</th>
+        <th>심각도</th><th>신뢰도</th><th>근거</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for c in scan.confirmed_secrets %}
+      <tr>
+        <td>{{ c.llm_category or c.category }}</td>
+        <td class="mono raw-value">{% if c.key %}{{ c.key }}={% endif %}{{ c.value or c.masked_value }}</td>
+        <td class="mono path-cell">{{ c.file_path }}{% if c.line_number %}:{{ c.line_number }}{% endif %}</td>
+        <td><span class="sev-tag sev-{{ c.severity }}">{{ c.severity }}</span></td>
+        <td>{% if c.llm_confidence is not none %}{{ "%.2f"|format(c.llm_confidence) }}{% else %}-{% endif %}</td>
+        <td>{{ c.llm_reasoning or '-' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <p class="hint">LLM 필터링 결과 확정된 항목이 없습니다.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h3>L1 정규식 후보 (필터링 전) · {{ scan.regex_candidates|length }}건</h3>
+  <details>
+    <summary>전체 펼치기</summary>
+    {% if scan.regex_candidates %}
+    <table>
+      <thead><tr><th>룰</th><th>카테고리</th><th>위치</th><th>key=value</th></tr></thead>
+      <tbody>
+      {% for c in scan.regex_candidates %}
+        <tr>
+          <td>{{ c.rule_id }}</td>
+          <td>{{ c.category }}</td>
+          <td class="mono path-cell">{{ c.file_path }}:{{ c.line_number }}</td>
+          <td class="mono raw-value">{% if c.key %}{{ c.key }}={% endif %}{{ c.value or c.masked_value }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="hint">없음</p>{% endif %}
+  </details>
+</section>
+
+<section class="card">
+  <h3>L2 엔트로피 후보 · {{ scan.entropy_candidates|length }}건</h3>
+  <details>
+    <summary>전체 펼치기</summary>
+    {% if scan.entropy_candidates %}
+    <ul class="cols-2">
+      {% for c in scan.entropy_candidates %}
+        <li class="mono raw-value">{{ c.value or c.masked_value }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="hint">없음</p>{% endif %}
+  </details>
+</section>
+
+<section class="card">
+  <h3>매니페스트 / 권한</h3>
+  <details {% if scan.manifest_findings %}{% else %}open{% endif %}>
+    <summary>구조 펼치기</summary>
+    <pre class="mono">{{ scan.manifest_findings | tojson(indent=2) }}</pre>
+  </details>
+</section>
+
+<section class="card">
+  <h3>LLM 메타데이터</h3>
+  <pre class="mono">{{ scan.llm_metadata | tojson(indent=2) }}</pre>
+</section>
+
+<script>
+  // Persist <details> open state across reloads so scroll/expand survives polling.
+  (function () {
+    const scanId = "{{ scan.id }}";
+    document.querySelectorAll('details').forEach((el, i) => {
+      const key = `apka:details:${scanId}:${i}`;
+      try {
+        if (sessionStorage.getItem(key) === '1') el.open = true;
+      } catch (e) { /* sessionStorage may be unavailable */ }
+      el.addEventListener('toggle', () => {
+        try {
+          sessionStorage.setItem(key, el.open ? '1' : '0');
+        } catch (e) { /* ignore */ }
+      });
+    });
+  })();
+</script>
+
+{% if status_value in ('pending','extracting','scanning','llm_filtering') %}
+<script>
+  // Poll status; only reload when it actually changes. Avoids resetting
+  // scroll/expand state every interval while a scan is in progress.
+  (function () {
+    const scanId = "{{ scan.id }}";
+    const lastStatus = "{{ status_value }}";
+    let stopped = false;
+    async function poll() {
+      if (stopped) return;
+      try {
+        const r = await fetch(`/api/scan/${scanId}/status`, { cache: 'no-store' });
+        if (r.ok) {
+          const data = await r.json();
+          if (data && data.status && data.status !== lastStatus) {
+            stopped = true;
+            location.reload();
+            return;
+          }
+        }
+      } catch (e) { /* network blip — try again next tick */ }
+      setTimeout(poll, 3000);
+    }
+    setTimeout(poll, 3000);
+  })();
+</script>
+{% endif %}
+{% endblock %}

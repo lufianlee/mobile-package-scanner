@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+import logging
+import tempfile
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from sqlmodel import Session
+
+from app.analyzer import android, ios
+from app.analyzer.entropy import is_high_entropy
+from app.analyzer.regex_scanner import (
+    Candidate,
+    Rule,
+    load_rules,
+    mask,
+    scan_strings,
+    scan_text,
+)
+from app.bedrock.client import BedrockClient, BedrockError
+from app.bedrock.secret_classifier import classify_candidates
+from app.bedrock.structural_analyzer import analyze_structure
+from app.config import settings
+from app.db import engine
+from app.models import Platform, Scan, ScanStatus
+
+log = logging.getLogger(__name__)
+
+
+def detect_platform(filename: str) -> Platform:
+    lower = filename.lower()
+    if lower.endswith((".apk", ".xapk", ".apks")):
+        return Platform.ANDROID
+    if lower.endswith(".ipa"):
+        return Platform.IOS
+    raise ValueError(f"Unsupported file type: {filename}")
+
+
+def _update(scan_id: int, **fields: Any) -> None:
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            log.warning("scan %s vanished mid-update", scan_id)
+            return
+        for k, v in fields.items():
+            setattr(scan, k, v)
+        s.add(scan)
+        s.commit()
+
+
+def _cand_to_dict(c: Candidate) -> dict[str, Any]:
+    """Candidate dict for storage. Raw value retained per analyst request."""
+    d = asdict(c)
+    d.pop("context", None)  # context can be large; not needed in report
+    return d
+
+
+def _entropy_candidates(strings: list[str], source_label: str) -> list[Candidate]:
+    out: list[Candidate] = []
+    seen: set[str] = set()
+    for s in strings:
+        if s in seen or not is_high_entropy(s, threshold=settings.entropy_threshold):
+            continue
+        seen.add(s)
+        out.append(Candidate(
+            rule_id="entropy_high",
+            category="unknown_entropy",
+            description="High-entropy string (possible secret)",
+            severity="low",
+            value=s,
+            masked_value=mask(s),
+            file_path=source_label,
+            line_number=0,
+            context=s[:200],
+            line_text=s[:400],
+            key="",
+        ))
+    return out
+
+
+def _regex_candidates(files: list[Path], root: Path, rules: list[Rule]) -> list[Candidate]:
+    out: list[Candidate] = []
+    base = root.resolve()
+    for fp in files:
+        try:
+            text = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            log.debug("cannot read %s: %s", fp, e)
+            continue
+        try:
+            rel = str(fp.resolve().relative_to(base))
+        except ValueError:
+            rel = str(fp)
+        out.extend(scan_text(text, rel, rules))
+    return out
+
+
+def run_scan(scan_id: int) -> None:
+    """Top-level background task entry point."""
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            log.error("scan %s not found", scan_id)
+            return
+        suffix = Path(scan.filename).suffix
+        upload_path = settings.uploads_dir / f"{scan.sha256}{suffix}"
+        platform = scan.platform
+
+    try:
+        _update(scan_id, status=ScanStatus.EXTRACTING)
+        with tempfile.TemporaryDirectory(prefix="apka-") as tmp:
+            workdir = Path(tmp)
+            if platform == Platform.ANDROID:
+                _run_android(scan_id, upload_path, workdir)
+            else:
+                _run_ios(scan_id, upload_path, workdir)
+        _update(
+            scan_id,
+            status=ScanStatus.COMPLETED,
+            completed_at=datetime.utcnow(),
+        )
+    except Exception as e:
+        log.exception("scan %s failed", scan_id)
+        _update(
+            scan_id,
+            status=ScanStatus.FAILED,
+            error=str(e),
+            completed_at=datetime.utcnow(),
+        )
+
+
+# ----------------- Android pipeline -----------------
+
+def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
+    base_apk, all_apks = android.prepare_android_input(apk_path, workdir)
+    app = android.parse_apk(base_apk)
+    _update(
+        scan_id,
+        app_name=app.app_name or None,
+        package_name=app.package_name or None,
+        version=app.version_name or None,
+    )
+
+    _update(scan_id, status=ScanStatus.SCANNING)
+    extract_to = workdir / "unpacked"
+    files: list[Path] = []
+    for i, apk in enumerate(all_apks):
+        sub_dest = extract_to / f"apk_{i:02d}_{apk.stem}"
+        try:
+            files.extend(android.extract_apk_files(apk, sub_dest))
+        except RuntimeError as e:
+            log.warning("skip apk %s: %s", apk.name, e)
+    # Aggregate DEX strings across all APKs in the bundle (split APKs may carry code too).
+    dex_strings: list[str] = list(app.dex_strings)
+    for apk in all_apks:
+        if apk == base_apk:
+            continue
+        try:
+            extra = android.parse_apk(apk)
+            dex_strings.extend(extra.dex_strings)
+        except RuntimeError as e:
+            log.debug("skip dex parse for split %s: %s", apk.name, e)
+
+    rules = load_rules()
+    regex_cands = _regex_candidates(files, extract_to, rules)
+    # Also scan DEX-extracted strings with same regex set
+    regex_cands.extend(scan_strings(dex_strings, "dex://strings", rules))
+    entropy_cands = _entropy_candidates(dex_strings, "dex://strings")
+
+    all_cands = regex_cands + entropy_cands
+
+    manifest_summary = {
+        "package": app.package_name,
+        "version": app.version_name,
+        "min_sdk": app.min_sdk,
+        "target_sdk": app.target_sdk,
+        "main_activity": app.main_activity,
+        "activities_count": len(app.activities),
+        "services_count": len(app.services),
+        "receivers_count": len(app.receivers),
+        "providers_count": len(app.providers),
+    }
+    exported = (
+        [{"type": "activity", **c} for c in app.activities if c.get("exported")]
+        + [{"type": "service", **c} for c in app.services if c.get("exported")]
+        + [{"type": "receiver", **c} for c in app.receivers if c.get("exported")]
+        + [{"type": "provider", **c} for c in app.providers if c.get("exported")]
+    )
+    pattern_hits = [
+        {"rule": c.rule_id, "category": c.category,
+         "file": c.file_path, "line": c.line_number}
+        for c in regex_cands[:80]
+    ]
+
+    _update(
+        scan_id,
+        regex_candidates=[_cand_to_dict(c) for c in regex_cands],
+        entropy_candidates=[_cand_to_dict(c) for c in entropy_cands],
+        manifest_findings={
+            "summary": manifest_summary,
+            "permissions": app.permissions,
+            "exported": exported,
+            "activities": app.activities,
+            "services": app.services,
+            "receivers": app.receivers,
+            "providers": app.providers,
+        },
+    )
+
+    _maybe_run_llm(
+        scan_id=scan_id,
+        platform="android",
+        package=app.package_name,
+        version=app.version_name,
+        manifest_summary=manifest_summary,
+        exported_components=exported,
+        permissions=app.permissions,
+        pattern_hits=pattern_hits,
+        candidates=all_cands,
+    )
+
+
+# ----------------- iOS pipeline -----------------
+
+def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
+    extract_to = workdir / "unpacked"
+    app, _binary = ios.parse_ipa(ipa_path, extract_to)
+    _update(
+        scan_id,
+        app_name=app.app_name or None,
+        package_name=app.bundle_id or None,
+        version=app.version or None,
+    )
+
+    _update(scan_id, status=ScanStatus.SCANNING)
+    bundle = next((p for p in (extract_to / "Payload").iterdir()
+                   if p.is_dir() and p.suffix == ".app"),
+                  None) if (extract_to / "Payload").is_dir() else None
+    text_files = ios.collect_text_files(bundle) if bundle else []
+
+    rules = load_rules()
+    regex_cands = _regex_candidates(text_files, extract_to, rules)
+    regex_cands.extend(scan_strings(app.binary_strings, "macho://cstring", rules))
+    entropy_cands = _entropy_candidates(app.binary_strings, "macho://cstring")
+    all_cands = regex_cands + entropy_cands
+
+    manifest_summary = {
+        "bundle_id": app.bundle_id,
+        "version": app.version,
+        "build": app.build,
+        "min_os": app.min_os,
+        "platforms": app.platforms,
+        "ats": app.ats,
+        "url_schemes_count": len(app.url_schemes),
+    }
+    exported = [{"type": "url_scheme", "name": s} for s in app.url_schemes]
+    pattern_hits = [
+        {"rule": c.rule_id, "category": c.category,
+         "file": c.file_path, "line": c.line_number}
+        for c in regex_cands[:80]
+    ]
+
+    _update(
+        scan_id,
+        regex_candidates=[_cand_to_dict(c) for c in regex_cands],
+        entropy_candidates=[_cand_to_dict(c) for c in entropy_cands],
+        manifest_findings={
+            "summary": manifest_summary,
+            "permissions": app.permissions,
+            "url_schemes": app.url_schemes,
+            "libraries": app.binary_libraries[:200],
+        },
+    )
+
+    _maybe_run_llm(
+        scan_id=scan_id,
+        platform="ios",
+        package=app.bundle_id,
+        version=app.version,
+        manifest_summary=manifest_summary,
+        exported_components=exported,
+        permissions=app.permissions,
+        pattern_hits=pattern_hits,
+        candidates=all_cands,
+    )
+
+
+# ----------------- Shared LLM stage -----------------
+
+def _maybe_run_llm(
+    *,
+    scan_id: int,
+    platform: str,
+    package: str,
+    version: str,
+    manifest_summary: dict[str, Any],
+    exported_components: list[dict[str, Any]],
+    permissions: list[str],
+    pattern_hits: list[dict[str, Any]],
+    candidates: list[Candidate],
+) -> None:
+    if not settings.bedrock_enabled:
+        log.info("scan %s: bedrock disabled, skipping LLM stage", scan_id)
+        _update(scan_id, llm_metadata={"skipped": "bedrock_enabled=false"})
+        return
+
+    _update(scan_id, status=ScanStatus.LLM_FILTERING)
+
+    try:
+        client = BedrockClient()
+    except BedrockError as e:
+        log.warning("scan %s: bedrock client init failed: %s", scan_id, e)
+        _update(scan_id, llm_metadata={"error": f"client_init: {e}"})
+        return
+
+    # Prioritize: keep ALL regex hits (high signal), fill remainder with entropy
+    # hits, then cap at bedrock_max_candidates_for_llm to bound LLM cost+latency.
+    regex_only = [c for c in candidates if c.rule_id != "entropy_high"]
+    entropy_only = [c for c in candidates if c.rule_id == "entropy_high"]
+    cap = settings.bedrock_max_candidates_for_llm
+    selected = regex_only[:cap]
+    if len(selected) < cap:
+        selected += entropy_only[: cap - len(selected)]
+    dropped = len(candidates) - len(selected)
+    log.info(
+        "scan %s: LLM input — regex=%d entropy=%d → selected=%d dropped=%d (cap=%d)",
+        scan_id, len(regex_only), len(entropy_only), len(selected), dropped, cap,
+    )
+
+    confirmed = classify_candidates(selected, client)
+
+    structural = analyze_structure(
+        platform=platform,
+        package=package or "",
+        version=version or "",
+        manifest_summary=manifest_summary,
+        exported_components=exported_components,
+        permissions=permissions,
+        pattern_hits=pattern_hits,
+        client=client,
+    )
+
+    _update(
+        scan_id,
+        confirmed_secrets=confirmed,
+        structural_findings=structural.get("findings", []),
+        llm_summary=structural.get("executive_summary", ""),
+        llm_metadata={
+            "model_id": settings.bedrock_model_id,
+            "region": settings.bedrock_region,
+            **client.usage,
+            "candidates_total": len(candidates),
+            "candidates_sent_to_llm": len(selected),
+            "candidates_dropped": dropped,
+            "structural_error": structural.get("error"),
+        },
+    )
