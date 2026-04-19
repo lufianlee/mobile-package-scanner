@@ -13,6 +13,67 @@ from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
 
+try:
+    import tldextract
+    # Use cache_dir=False to avoid writing inside the package directory.
+    _TLD = tldextract.TLDExtract(cache_dir=False, fallback_to_snapshot=True)
+except ImportError:
+    _TLD = None
+
+# Suffixes that LOOK like TLDs but are file extensions / common identifiers
+# popping out of source code (especially Kotlin/Java/iOS imports).
+_FALSE_DOMAIN_SUFFIXES = frozenset({
+    # Source-code file extensions
+    "kt", "kts", "java", "swift", "py", "js", "ts", "jsx", "tsx", "mjs",
+    "html", "htm", "xhtml", "xml", "json", "yaml", "yml", "toml", "ini",
+    "md", "markdown", "txt", "log", "csv", "tsv",
+    "png", "jpg", "jpeg", "gif", "svg", "ico", "webp", "bmp", "tif", "tiff",
+    "css", "less", "scss", "sass",
+    "h", "hpp", "m", "mm", "c", "cpp", "cxx", "cc",
+    "go", "rs", "rb", "php", "sh", "bat", "ps1", "pl", "lua",
+    "dll", "so", "dylib", "jar", "aar", "zip", "war", "exe", "apk", "ipa",
+    "class", "smali", "dex", "kotlin", "groovy", "gradle", "pro",
+    "xcassets", "xib", "storyboard", "plist", "entitlements", "pbxproj",
+    # Common identifier suffixes from android* / kotlinx* packages
+    "android", "androidx", "compose", "kotlin", "kotlinx", "java", "javax",
+    "ext", "extra", "tmp", "bak", "backup", "old", "cache", "data", "lib",
+    "internal", "ui", "view", "model", "service", "util", "utils",
+    "common", "api", "impl", "factory", "platform", "auth", "request",
+    "response", "client", "server", "test", "debug", "release", "main",
+    "build", "manifest", "android.kt", "kt.bin",
+})
+
+# Java/Kotlin package prefixes that are obviously not network domains
+_PACKAGE_PREFIXES = (
+    "com.android.", "androidx.", "kotlin.", "kotlinx.", "java.", "javax.",
+    "android.", "org.jetbrains.", "com.google.android.",
+    "com.intellij.", "com.fasterxml.", "scala.", "groovy.", "io.netty.",
+)
+
+
+def _is_real_domain(value: str) -> bool:
+    """Reject source-code identifiers that masquerade as domains."""
+    v = value.lower()
+    if "." not in v or len(v) < 4 or len(v) > 253:
+        return False
+    if v.startswith(_PACKAGE_PREFIXES):
+        return False
+    parts = v.split(".")
+    suffix = parts[-1]
+    if suffix in _FALSE_DOMAIN_SUFFIXES:
+        return False
+    if not suffix.isalpha() or len(suffix) > 24:
+        return False
+    # tldextract verifies the suffix is a real public-suffix-list entry.
+    if _TLD is not None:
+        try:
+            ext = _TLD(v)
+            if not ext.suffix or not ext.domain:
+                return False
+        except Exception:
+            return False
+    return True
+
 URL_RE = re.compile(
     r'https?://[A-Za-z0-9._~%+\-/?#\[\]@!$&\'()*,;=:]+',
     re.IGNORECASE,
@@ -141,8 +202,6 @@ def extract_indicators(
                 "sources": sorted(domain_src.get(v, []))[:10],
             }
             for v, c in domains.most_common()
-            # noisy filter — drop obvious package/version-looking false matches
-            if not v.startswith(("0.", "1.", "2.", "3."))
-            and len(v) <= 253
+            if _is_real_domain(v)
         ],
     }

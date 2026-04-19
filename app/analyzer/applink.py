@@ -13,11 +13,18 @@ from __future__ import annotations
 import json
 import logging
 import socket
+import ssl
 import urllib.error
 import urllib.request
 from typing import Any
 
 from app.config import settings
+
+try:
+    import certifi
+    _SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    _SSL_CTX = ssl.create_default_context()
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +37,7 @@ def _fetch(host: str) -> tuple[int, list | None, str]:
     url = f"https://{host}{ASSETLINKS_PATH}"
     req = urllib.request.Request(url, headers={"User-Agent": "apka-applink/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=_SSL_CTX) as resp:
             status = resp.status
             body = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
             try:

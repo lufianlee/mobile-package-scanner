@@ -263,7 +263,7 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
     perms_classified = permissions_db.classify(app.permissions)
     nsc_result = network_security.analyze_all(extract_to)
     deep_links_inv = android_libs.deep_links(xml_root)
-    libs_inv = android_libs.inventory(extract_to)
+    libs_inv = android_libs.inventory(all_apks)
     cert_info = android_cert.analyze_certificates(str(base_apk))
     tracker_hits = trackers.detect(dex_strings + [str(p) for p in files])
     api_hits = sensitive_api.detect(dex_strings)

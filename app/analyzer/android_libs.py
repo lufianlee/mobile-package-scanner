@@ -1,41 +1,52 @@
-"""Android shared library (lib/<abi>/*.so) inventory."""
+"""Android shared library (lib/<abi>/*.so) inventory.
+
+Walks APK zip entries directly (lib/ is in SKIP_DIR_PREFIXES so .so files
+are not extracted to disk).
+"""
 from __future__ import annotations
 
+import logging
+import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
+log = logging.getLogger(__name__)
 
 KNOWN_ABIS = ("arm64-v8a", "armeabi-v7a", "armeabi", "x86_64", "x86", "mips", "mips64")
 
 
-def inventory(extract_root: Path) -> dict[str, Any]:
-    """Return per-ABI .so listing + summary."""
-    out: dict[str, Any] = {"by_abi": {abi: [] for abi in KNOWN_ABIS},
-                          "abis_present": [], "total_so": 0}
-    if not extract_root.is_dir():
-        return out
-    lib_root = next((p for p in extract_root.rglob("lib") if p.is_dir()), None)
-    if lib_root is None:
-        return out
+def inventory(apk_paths: Iterable[Path]) -> dict[str, Any]:
+    """Return per-ABI .so listing + summary by walking APK zip entries."""
+    out: dict[str, Any] = {"by_abi": {}, "abis_present": [], "total_so": 0}
+    seen: set[tuple[str, str]] = set()  # (abi, name) dedupe across split APKs
 
-    for abi_dir in lib_root.iterdir():
-        if not abi_dir.is_dir():
+    for apk_path in apk_paths:
+        try:
+            zf = zipfile.ZipFile(apk_path)
+        except (zipfile.BadZipFile, OSError) as e:
+            log.debug("inventory: cannot open %s: %s", apk_path, e)
             continue
-        abi = abi_dir.name
-        sos = []
-        for so in abi_dir.rglob("*.so"):
-            try:
-                sos.append({"name": so.name, "size_bytes": so.stat().st_size})
-            except OSError:
-                continue
-        if sos:
-            out["by_abi"].setdefault(abi, []).extend(sos)
-            out["abis_present"].append(abi)
-            out["total_so"] += len(sos)
+        with zf:
+            for info in zf.infolist():
+                name = info.filename
+                if not name.startswith("lib/") or info.is_dir():
+                    continue
+                parts = name.split("/", 2)
+                if len(parts) < 3:
+                    continue
+                abi, fname = parts[1], parts[2]
+                if not fname.endswith(".so"):
+                    continue
+                key = (abi, fname)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out["by_abi"].setdefault(abi, []).append(
+                    {"name": fname, "size_bytes": info.file_size}
+                )
+                out["total_so"] += 1
 
-    out["abis_present"] = sorted(set(out["abis_present"]))
-    # Drop empty abi keys
-    out["by_abi"] = {k: v for k, v in out["by_abi"].items() if v}
+    out["abis_present"] = sorted(out["by_abi"].keys())
     return out
 
 

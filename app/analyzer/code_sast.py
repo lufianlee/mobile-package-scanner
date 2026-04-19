@@ -33,16 +33,34 @@ def _files_for(platform: str, root: Path) -> list[str]:
 
 
 def _resolve_rule_files(platform: str) -> list[Path]:
-    """Pick all rule packs applicable to the platform: base + _extra + niap (shared)."""
-    candidates: list[Path] = []
+    """Pick rule packs by glob pattern so freshly synced files are auto-included.
+
+    Selection rules (case-insensitive on filename):
+      - Android: any 'android*.yaml' or 'mobsf_android*.yaml'
+      - iOS:     any 'ios*.yaml', 'swift*.yaml', 'objective_c*.yaml',
+                 'mobsf_swift*.yaml', 'mobsf_objective_c*.yaml'
+      - Always:  niap*.yaml  (NIAP/DoD compliance rules)
+    """
+    if not SAST_RULES_DIR.is_dir():
+        return []
+    out: list[Path] = []
     if platform == "android":
-        candidates += [SAST_RULES_DIR / "android.yaml",
-                       SAST_RULES_DIR / "android_extra.yaml"]
+        for pat in ("android*.yaml", "mobsf_android*.yaml"):
+            out.extend(SAST_RULES_DIR.glob(pat))
     elif platform == "ios":
-        candidates += [SAST_RULES_DIR / "ios.yaml",
-                       SAST_RULES_DIR / "ios_extra.yaml"]
-    candidates.append(SAST_RULES_DIR / "niap.yaml")
-    return [p for p in candidates if p.is_file()]
+        for pat in ("ios*.yaml", "swift*.yaml", "objective_c*.yaml",
+                    "mobsf_swift*.yaml", "mobsf_objective_c*.yaml"):
+            out.extend(SAST_RULES_DIR.glob(pat))
+    out.extend(SAST_RULES_DIR.glob("niap*.yaml"))
+    # Dedup while preserving order
+    seen: set[Path] = set()
+    deduped: list[Path] = []
+    for p in out:
+        if p in seen or not p.is_file():
+            continue
+        seen.add(p)
+        deduped.append(p)
+    return deduped
 
 
 def run_sast(platform: str, root: Path) -> dict[str, Any]:
