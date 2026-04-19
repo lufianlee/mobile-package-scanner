@@ -232,6 +232,7 @@ and surfaced in `llm_metadata.auth` in the report.
 | `GET` | `/scan/{id}` | HTML report |
 | `GET` | `/api/scan/{id}` | Full JSON report (all analyzer outputs) |
 | `GET` | `/api/scan/{id}/status` | Lightweight status poll |
+| `GET` | `/scan/{id}/export.html` | Self-contained HTML (CSS inlined, JS-free) |
 | `GET` | `/scan/{id}/export.md` | Markdown report download |
 | `GET` | `/scan/{id}/export.sarif` | SARIF v2.1.0 JSON |
 | `GET` | `/scan/{id}/export.csv` | One-row-per-finding CSV |

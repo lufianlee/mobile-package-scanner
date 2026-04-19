@@ -23,7 +23,7 @@ from app.analyzer.pipeline import detect_platform, run_scan
 from app.config import settings
 from app.db import engine, init_db
 from app.models import Scan, ScanStatus
-from app.output import csv_export, markdown_export, pdf_export, sarif
+from app.output import csv_export, html_export, markdown_export, pdf_export, sarif
 
 logging.basicConfig(
     level=logging.INFO,
@@ -281,6 +281,22 @@ def export_csv(scan_id: int):
         body,
         headers={"Content-Disposition": f"attachment; filename=apka-scan-{scan_id}.csv"},
         media_type="text/csv; charset=utf-8",
+    )
+
+
+@app.get("/scan/{scan_id}/export.html")
+def export_html(scan_id: int):
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+        body = html_export.render(scan)
+    return Response(
+        content=body,
+        media_type="text/html; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename=apka-scan-{scan_id}.html"
+        },
     )
 
 
