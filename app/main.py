@@ -184,6 +184,69 @@ def scan_status(scan_id: int):
         }
 
 
+_TERMINAL_STATUSES = {ScanStatus.COMPLETED, ScanStatus.FAILED}
+
+
+@app.post("/scan/{scan_id}/rescan")
+def rescan(scan_id: int, background: BackgroundTasks):
+    """Re-run analysis on an existing scan record using the stored upload."""
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+        if scan.status not in _TERMINAL_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Scan is currently {scan.status}; wait for it to finish",
+            )
+        suffix = Path(scan.filename).suffix
+        upload_path = settings.uploads_dir / f"{scan.sha256}{suffix}"
+        if not upload_path.is_file():
+            raise HTTPException(
+                status_code=410,
+                detail="Original upload no longer on disk; re-upload required",
+            )
+
+        # Reset analyzer outputs so the report doesn't show stale data while running.
+        scan.status = ScanStatus.PENDING
+        scan.error = None
+        scan.completed_at = None
+        scan.manifest_findings = {}
+        scan.manifest_security = []
+        scan.permissions = []
+        scan.network_security_config = {}
+        scan.deep_links = []
+        scan.libraries = {}
+        scan.certificates = {}
+        scan.trackers = []
+        scan.sensitive_apis = []
+        scan.hardcoded_files = {}
+        scan.network_indicators = {}
+        scan.code_sast = {}
+        scan.binary_security = {}
+        scan.ats_analysis = {}
+        scan.strings_resources = {}
+        scan.perm_code_map = {}
+        scan.dependencies = {}
+        scan.applink_results = []
+        scan.provisioning_profiles = []
+        scan.appx_info = {}
+        scan.source_archive = {}
+        scan.risk_dashboard = {}
+        scan.regex_candidates = []
+        scan.entropy_candidates = []
+        scan.confirmed_secrets = []
+        scan.structural_findings = []
+        scan.llm_summary = None
+        scan.llm_metadata = {}
+        s.add(scan)
+        s.commit()
+
+    background.add_task(run_scan, scan_id)
+    log.info("rescan triggered for scan #%s", scan_id)
+    return {"scan_id": scan_id, "status": "pending", "rescan": True}
+
+
 @app.get("/scan/{scan_id}/export.md", response_class=PlainTextResponse)
 def export_markdown(scan_id: int):
     with Session(engine) as s:

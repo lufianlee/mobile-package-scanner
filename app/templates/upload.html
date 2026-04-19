@@ -29,14 +29,21 @@
     </thead>
     <tbody>
     {% for s in recent %}
+      {% set sv = s.status.value if s.status.value is defined else s.status %}
       <tr>
         <td>{{ s.id }}</td>
         <td class="ellipsis">{{ s.filename }}</td>
         <td>{{ s.platform.value if s.platform.value is defined else s.platform }}</td>
         <td class="mono ellipsis">{{ s.package_name or '-' }}</td>
-        <td><span class="status status-{{ s.status.value if s.status.value is defined else s.status }}">{{ s.status.value if s.status.value is defined else s.status }}</span></td>
+        <td><span class="status status-{{ sv }}">{{ sv }}</span></td>
         <td>{{ s.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-        <td><a class="btn-link" href="/scan/{{ s.id }}">리포트 →</a></td>
+        <td>
+          <a class="btn-link" href="/scan/{{ s.id }}">리포트 →</a>
+          {% if sv in ('completed', 'failed') %}
+            &nbsp;
+            <a class="btn-link rescan-link" href="#" data-scan="{{ s.id }}">재스캔</a>
+          {% endif %}
+        </td>
       </tr>
     {% endfor %}
     </tbody>
