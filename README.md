@@ -1,43 +1,57 @@
 # APK / IPA Analyzer
 
 Web-based static analyzer for Android (`.apk`, `.xapk`, `.apks`) and iOS (`.ipa`)
-packages, with **AWS Bedrock (Claude Sonnet)** acting as a candidate filter on top
-of regex + entropy detectors.
+packages. Inspired by the architecture of
+[Mobile Security Framework (MobSF)](https://github.com/MobSF/Mobile-Security-Framework-MobSF),
+rebuilt from scratch with a thin FastAPI core and **AWS Bedrock (Claude Sonnet)
+as a candidate filter** sitting on top of regex + entropy + libsast detectors.
 
 The LLM is intentionally placed at **Layer 3** — it never scans raw binaries.
-A cheap pattern stage produces candidate strings; the LLM only decides which
-candidates are real secrets / PII and surfaces compositional vulnerabilities.
-
-> Inspired by the architecture of
-> [Mobile Security Framework (MobSF)](https://github.com/MobSF/Mobile-Security-Framework-MobSF),
-> rebuilt from scratch with a thin FastAPI core and an LLM-as-filter design.
+Cheap pattern stages produce candidate strings / findings; the LLM only decides
+which secret/PII candidates are real and surfaces compositional vulnerabilities
+that pattern matching alone misses.
 
 ---
 
-## Features
+## Static analysis coverage
 
-- **Android**: `.apk`, `.xapk` (APKPure bundle), `.apks` (bundletool split).
-  Parses AndroidManifest, exported components, permissions; extracts DEX
-  printable strings; walks every APK in a bundle for text resources.
-- **iOS**: `.ipa`. Parses `Info.plist` (URL schemes, ATS, usage descriptions);
-  extracts Mach-O `__cstring` / `__cfstring` strings via `lief`; lists linked
-  libraries.
-- **L1 Regex secret/PII signatures**: AWS / GCP / GitHub / Slack / Stripe /
-  Twilio / SendGrid / JWT / PEM keys / basic-auth-in-URL / Korean RRN / phone
-  / business no / passport / credit card / etc. (YAML-driven, easy to extend.)
-- **L2 Shannon entropy** for unknown-shape secrets (deduplicated, configurable
-  threshold).
-- **L3 AWS Bedrock Claude Sonnet** as a candidate filter. JSON-schema-strict
-  classification of regex+entropy candidates (`is_real`, `category`,
-  `confidence`, `reasoning`); compositional structural-vuln finder with CWE,
-  exploit scenario, remediation; executive summary.
-- **Bedrock auth**: bearer-token API key (preferred) or SigV4 (IAM Role /
-  AWS_PROFILE). Auto-detected at runtime; auth mode is logged and surfaced in
-  the report metadata.
-- **HTML / JSON report**, smart polling (no full-page reload thrash), persistent
-  `<details>` open state, raw `key=value` rendering with copy-on-doubleclick.
-- **Cost guards**: per-scan call budget, per-batch size, hard cap on candidates
-  fed to the LLM (regex hits prioritized, entropy hits fill remainder).
+### Android (`.apk`, `.xapk`, `.apks`)
+
+| Area | What we check | Module |
+|---|---|---|
+| **Manifest security** | debuggable, allowBackup, cleartextTraffic, networkSecurityConfig presence, testOnly, exported components without permission, exported provider grant-uri-permission abuse, taskAffinity hijack, high-priority intent filters, weak custom-permission protection level, low min/target SDK | `analyzer/manifest_security.py` |
+| **Permission classification** | dangerous / normal / signature / signatureOrSystem / custom / unknown — with KO descriptions and abuse-risk flag for high-impact perms (`SYSTEM_ALERT_WINDOW`, `BIND_ACCESSIBILITY_SERVICE`, `QUERY_ALL_PACKAGES`, etc.) | `analyzer/permissions_db.py` |
+| **Network Security Config** | `network_security_config.xml` parsing — base-config cleartext, custom trust anchors, per-domain cleartext exceptions, pin-set inventory | `analyzer/network_security.py` |
+| **Deep links** | `<intent-filter>` with `VIEW`+`BROWSABLE` enumeration: schemes, hosts, path patterns, autoVerify | `analyzer/android_libs.py:deep_links` |
+| **Signing certificates** | V1/V2/V3 scheme presence, X.509 subject/issuer/serial/validity, signature & public-key algorithm, SHA-1 / SHA-256 fingerprints, Android **debug-cert detection**, weak hash (MD2/MD5/SHA-1) | `analyzer/android_cert.py` |
+| **Tracker / SDK detection** | Built-in starter list of ~38 SDKs (AdMob, Firebase, Crashlytics, Meta, AppsFlyer, Adjust, Branch, Amplitude, Mixpanel, Sentry, Bugsnag, Datadog, OneSignal, Kakao, Naver, LINE, WeChat, TikTok, AppLovin, ironSource, Unity Ads, ...) matched against DEX strings + file paths | `analyzer/trackers.py` |
+| **Sensitive API usage** | DEX-string-based detection: `Runtime.exec`, `DexClassLoader`, reflection, `addJavascriptInterface`, `MODE_WORLD_*`, `getDeviceId`/`getSubscriberId`, clipboard, root checks, anti-debug, OkHttp pinning, raw `SSLSocket` | `analyzer/sensitive_api.py` |
+| **Code SAST** | YAML-driven libsast scan over `.java/.kt/.smali`. ~26 rules covering insecure TLS / hostname verifier, WebView abuse, weak crypto (MD5/SHA-1/DES/RC4/AES-ECB), low PBKDF2 iterations, static IV, world-readable storage, insecure RNG, hardcoded credentials, log leakage, clipboard listener, screen-capture protection | `analyzer/code_sast.py` + `signatures/sast/android.yaml` |
+| **Hardcoded keystores / keys / certs** | File-extension scan inside the APK for `.jks/.bks/.p12/.pfx/.pem/.cer/.crt/.key/.pub/.enc` | `analyzer/hardcoded_files.py` |
+| **Native library inventory** | `lib/<abi>/*.so` listing per ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, ...) with file sizes | `analyzer/android_libs.py` |
+| **Network indicators** | URL / email / IPv4 / domain extraction (with private-IP flag, dedup, host extraction from URLs) | `analyzer/url_extractor.py` |
+| **L1 regex secrets/PII** | AWS / GCP / GitHub / Slack / Stripe / Twilio / SendGrid / Mailgun / Square / JWT / PEM keys / basic-auth-in-URL / Korean RRN / phone / business no / passport / credit card / Naver / Kakao | `signatures/api_keys.yaml`, `signatures/pii_patterns.yaml` |
+| **L2 entropy** | Shannon entropy with configurable threshold (`APKA_ENTROPY_THRESHOLD`, default 5.0) over DEX strings, deduplicated | `analyzer/entropy.py` |
+| **L3 LLM filter** | AWS Bedrock Claude Sonnet — JSON-strict candidate classification (`is_real`, `category`, `confidence`, `reasoning`); structural-vulnerability finder with CWE / exploit scenario / remediation; KO executive summary | `bedrock/{client,secret_classifier,structural_analyzer}.py` |
+
+### iOS (`.ipa`)
+
+| Area | What we check | Module |
+|---|---|---|
+| **Info.plist** | bundle id, version, min OS, supported platforms, URL schemes, NS\*UsageDescription inventory | `analyzer/ios.py` |
+| **App Transport Security (ATS)** | `NSAllowsArbitraryLoads`, `NSAllowsArbitraryLoadsInWebContent`, `NSAllowsArbitraryLoadsForMedia`, per-domain `NSExceptionDomains` (cleartext, min TLS, forward-secrecy, includeSubdomains) | `analyzer/ios_ats.py` |
+| **Mach-O binary security flags** | PIE, NX heap, stack execution, stack canary, ARC, FairPlay encryption, RPATH presence — via `lief` | `analyzer/ios_binary_sec.py` |
+| **Linked frameworks / dylibs** | `<App>.app/Frameworks/*.framework` enumeration + linked library list from Mach-O | `analyzer/ios_ats.py:list_frameworks` |
+| **Code SAST** | YAML rules for Swift / ObjC: `UIWebView` deprecated, JS-enabled WebViews, weak crypto (`CC_MD5/CC_SHA1/kCCAlgorithmDES/3DES/RC4/ECB`), `NSLog`/`print`, ATS bypass in code, `UserDefaults` secret storage, jailbreak references, `arc4random`, hardcoded credentials | `signatures/sast/ios.yaml` |
+| **Hardcoded keys/certs** | Same extension scan as Android | `analyzer/hardcoded_files.py` |
+| **Network indicators** | URL/email/IP/domain extraction over Mach-O `__cstring/__cfstring` + bundle text files | `analyzer/url_extractor.py` |
+| **Secrets / structural** | Same L1/L2/L3 pipeline as Android | shared |
+
+### Shared
+
+- **Reports**: HTML (Jinja2) with smart polling (no full-page reload while scanning), persistent `<details>` open state across reloads, raw `key=value` rendering with copy-on-doubleclick.
+- **Cost guards**: per-scan Bedrock call budget, per-batch size, hard cap on candidates fed to the LLM (regex hits prioritized over entropy).
+- **Bedrock auth**: bearer-token API key (preferred for dev) or SigV4 (IAM Role / `AWS_PROFILE`); auto-detected at runtime, surfaced in report metadata.
 
 ---
 
@@ -54,6 +68,16 @@ candidates are real secrets / PII and surfaces compositional vulnerabilities.
                 │  ── .apk        → androguard     │
                 │  ── .ipa        → unzip + lief   │
                 └────────────────┬────────────────┘
+                                 │
+   ┌─────────────────────────────┼─────────────────────────────┐
+   │   STATIC ANALYZERS  (run in single thread, fail-soft)     │
+   │   ─ manifest_security      ─ permissions_db                │
+   │   ─ network_security       ─ android_libs (libs+deeplinks) │
+   │   ─ android_cert           ─ trackers                      │
+   │   ─ sensitive_api          ─ hardcoded_files               │
+   │   ─ code_sast (libsast)    ─ url_extractor                 │
+   │   ─ ios_binary_sec         ─ ios_ats (+ frameworks)        │
+   └─────────────────────────────┬─────────────────────────────┘
                                  │
                 ┌────────────────┴────────────────┐
                 │  L1 REGEX     L2 ENTROPY         │
@@ -76,27 +100,42 @@ candidates are real secrets / PII and surfaces compositional vulnerabilities.
 
 ```
 app/
-├── main.py                       # FastAPI app, upload, report, status API
-├── config.py                     # pydantic-settings (APKA_* env vars)
-├── db.py / models.py             # SQLModel + SQLite
+├── main.py                          # FastAPI: upload, report, status API, healthz
+├── config.py                        # pydantic-settings (APKA_* env vars)
+├── db.py / models.py                # SQLModel + SQLite
 ├── analyzer/
-│   ├── pipeline.py               # orchestrator (Android / iOS)
-│   ├── android.py                # APK / XAPK / APKS extraction
-│   ├── ios.py                    # IPA + Mach-O extraction
-│   ├── entropy.py                # Shannon entropy
-│   └── regex_scanner.py          # YAML-driven L1 + key=value extraction
+│   ├── pipeline.py                  # orchestrator (Android / iOS)
+│   ├── android.py                   # APK / XAPK / APKS extraction (androguard)
+│   ├── android_cert.py              # signing certs (V1/V2/V3, fingerprints, debug detect)
+│   ├── android_libs.py              # native lib inventory + deep-link enumeration
+│   ├── manifest_security.py         # 12+ manifest security rules
+│   ├── network_security.py          # network_security_config.xml parser
+│   ├── permissions_db.py            # permission classification DB
+│   ├── trackers.py                  # tracker / SDK detection
+│   ├── sensitive_api.py             # DEX-string sensitive API detection
+│   ├── hardcoded_files.py           # keystore / cert / private-key file scan
+│   ├── code_sast.py                 # libsast wrapper
+│   ├── ios.py                       # IPA + Mach-O extraction (lief)
+│   ├── ios_ats.py                   # ATS analysis + frameworks listing
+│   ├── ios_binary_sec.py            # PIE/NX/ARC/canary/encrypted via lief
+│   ├── url_extractor.py             # URL / email / IP / domain extraction
+│   ├── entropy.py                   # Shannon entropy
+│   └── regex_scanner.py             # YAML-driven L1 + key=value extraction
 ├── bedrock/
-│   ├── client.py                 # boto3 Converse API wrapper, retries, budget
-│   ├── prompts.py                # system + user templates (KO output)
-│   ├── secret_classifier.py      # L3 candidate filter
-│   └── structural_analyzer.py    # compositional vuln analysis
+│   ├── client.py                    # boto3 Converse API; bearer-token + SigV4 auto
+│   ├── prompts.py                   # KO output, JSON-strict
+│   ├── secret_classifier.py         # L3 candidate filter
+│   └── structural_analyzer.py       # compositional vuln analysis
 ├── signatures/
-│   ├── api_keys.yaml             # cloud / SaaS key patterns
-│   └── pii_patterns.yaml         # PII patterns (Korea-leaning)
-├── templates/                    # Jinja2: upload, report, base
+│   ├── api_keys.yaml                # cloud / SaaS key patterns
+│   ├── pii_patterns.yaml            # PII patterns (Korea-leaning)
+│   └── sast/
+│       ├── android.yaml             # ~26 Android SAST rules
+│       └── ios.yaml                 # ~16 iOS SAST rules
+├── templates/                       # Jinja2: upload, report, base
 └── static/style.css
 
-tests/                            # pytest unit tests for L1/L2 + helpers
+tests/                               # pytest unit tests
 ```
 
 ---
@@ -136,7 +175,7 @@ docker compose up --build
 # In production drop the ~/.aws mount and use an IAM Task Role.
 ```
 
-### Running tests
+### Tests
 
 ```sh
 .venv/bin/pytest tests/
@@ -181,13 +220,32 @@ and surfaced in `llm_metadata.auth` in the report.
 
 ---
 
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/` | Upload page + recent scans list |
+| `POST` | `/upload` | Multipart upload (`file=@/path/to/app.apk`) |
+| `GET` | `/scan/{id}` | HTML report |
+| `GET` | `/api/scan/{id}` | Full JSON report (all analyzer outputs) |
+| `GET` | `/api/scan/{id}/status` | Lightweight status poll |
+| `GET` | `/healthz` | Liveness probe |
+
+```sh
+curl -F "file=@/path/to/app.apk" http://127.0.0.1:8000/upload
+# → {"scan_id": 1, "sha256": "...", "reused": false, "status": "pending"}
+curl http://127.0.0.1:8000/api/scan/1 | jq .
+```
+
+---
+
 ## Security notes
 
 - **Raw values are stored.** Once detected, regex/entropy candidates and
   LLM-confirmed secrets keep the raw string in SQLite and render it in the
-  report (toggleable via template). This is appropriate for a local analyst
-  tool but means the report itself becomes credential-bearing — protect it
-  the same way you protect the source APK.
+  report. This is appropriate for a local analyst tool but means the report
+  itself becomes credential-bearing — protect it the same way you protect the
+  source APK.
 - **Bearer tokens never enter source code or `.env`.** The token lives only
   in your shell rc file (or container env).
 - **Uploads & extraction artifacts** live under `data/` (gitignored). The
@@ -199,49 +257,29 @@ and surfaced in `llm_metadata.auth` in the report.
 
 ---
 
-## Extending detection
+## Roadmap (Phase 2+)
 
-### Add a new secret/PII signature
+Static-analysis features still missing relative to MobSF:
 
-Drop a YAML rule into `app/signatures/`:
+- [ ] **Source ZIP analysis** — parse Gradle dependencies, scan Java/Kotlin/Swift/ObjC source archives directly
+- [ ] **Embedded provisioning profile parsing** (iOS) — extract entitlements, certificates, distribution type from `embedded.mobileprovision`
+- [ ] **Full MASVS / OWASP Mobile Top 10 mapping** with risk-score aggregation
+- [ ] **NIAP / DoD compliance rule pack** (separate YAML rule directory)
+- [ ] **PDF export** via `weasyprint` or `wkhtmltopdf`
+- [ ] **SARIF output** for CI / GitHub code scanning integration
+- [ ] **Auto-updating tracker DB** sync from Exodus reports
+- [ ] **REST API token auth** (currently open; intended for trusted local use)
+- [ ] **AppX (Windows)** support
+- [ ] **App-link verification** (`/.well-known/assetlinks.json` HTTP probe)
+- [ ] **AAB (bundletool)** input alongside `.xapk`/`.apks`
+- [ ] **Larger built-in tracker DB** (current ~38 → Exodus-scale ~400)
+- [ ] **Multi-arch Mach-O analysis** (we currently inspect first slice; iterate all FAT slices)
 
-```yaml
-rules:
-  - id: my_provider_token
-    category: my_provider_key
-    description: "MyProvider API token"
-    pattern: 'mp_(?:live|test)_[A-Za-z0-9]{32}'
-    severity: high
-```
+Out of scope for this project (separate tooling):
 
-The scanner auto-discovers any `*.yaml` in that directory on next request.
-
-### Tune the LLM filter
-
-`app/bedrock/prompts.py` contains the system prompts (Korean output by default).
-The classifier returns strict JSON; loosen / tighten guidance there.
-
----
-
-## API
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/` | Upload page + recent scans list |
-| `POST` | `/upload` | Multipart upload (`file=@/path/to/app.apk`) |
-| `GET` | `/scan/{id}` | HTML report |
-| `GET` | `/api/scan/{id}` | Full JSON report |
-| `GET` | `/api/scan/{id}/status` | Lightweight status poll |
-| `GET` | `/healthz` | Liveness probe |
-
-Example:
-
-```sh
-curl -F "file=@/path/to/app.apk" http://127.0.0.1:8000/upload
-# → {"scan_id": 1, "sha256": "...", "reused": false, "status": "pending"}
-
-curl http://127.0.0.1:8000/api/scan/1
-```
+- Dynamic instrumentation (Frida), emulator/device control, network proxying
+- Malware signature lookup (VT, Quark, Abuse)
+- Domain reputation / threat intel enrichment
 
 ---
 
@@ -251,6 +289,7 @@ curl http://127.0.0.1:8000/api/scan/1
 - **SQLModel** (SQLAlchemy 2 + pydantic) on SQLite
 - **androguard 4** for APK parsing
 - **lief** for Mach-O parsing
+- **libsast** for YAML-driven SAST
 - **boto3 ≥ 1.40** Converse API + Bedrock API key support
 - **Jinja2** templates, vanilla CSS (no frontend toolchain)
 
@@ -259,3 +298,5 @@ curl http://127.0.0.1:8000/api/scan/1
 ## License
 
 MIT — see `LICENSE` (TBD).
+
+Patterns and rule design inspired by [MobSF](https://github.com/MobSF/Mobile-Security-Framework-MobSF) (GPL-3.0). All YAML rules in `app/signatures/` are originally authored for this project (no MobSF rule files copied verbatim).

@@ -35,13 +35,27 @@ class Scan(SQLModel, table=True):
     created_at: datetime = Field(default_factory=datetime.utcnow)
     completed_at: Optional[datetime] = None
 
-    # App metadata, filled after parsing
     app_name: Optional[str] = None
     package_name: Optional[str] = None
     version: Optional[str] = None
 
-    # Analysis artifacts (raw values are NEVER stored — only masked).
+    # ----- Pipeline artifacts -----
     manifest_findings: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    manifest_security: list = Field(default_factory=list, sa_column=Column(JSON))
+    permissions: list = Field(default_factory=list, sa_column=Column(JSON))
+    network_security_config: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    deep_links: list = Field(default_factory=list, sa_column=Column(JSON))
+    libraries: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    certificates: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    trackers: list = Field(default_factory=list, sa_column=Column(JSON))
+    sensitive_apis: list = Field(default_factory=list, sa_column=Column(JSON))
+    hardcoded_files: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    network_indicators: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    code_sast: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    binary_security: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    ats_analysis: dict = Field(default_factory=dict, sa_column=Column(JSON))
+
+    # Secrets / LLM stage
     regex_candidates: list = Field(default_factory=list, sa_column=Column(JSON))
     entropy_candidates: list = Field(default_factory=list, sa_column=Column(JSON))
     confirmed_secrets: list = Field(default_factory=list, sa_column=Column(JSON))

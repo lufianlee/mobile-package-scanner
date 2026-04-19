@@ -1,0 +1,228 @@
+# Android SAST patterns (Java / Kotlin / smali).
+# Patterns capture well-known insecure idioms documented in OWASP MASVS and
+# CWE. Keep severity calibrated; LLM L3 stage may further filter false positives.
+- id: android_insecure_ssl_trust_all
+  message: "Insecure TLS — TrustManager that accepts all certificates"
+  type: RegexAnd
+  pattern:
+    - 'X509TrustManager'
+    - 'checkServerTrusted'
+  severity: high
+  input_case: exact
+  metadata:
+    cwe: CWE-295
+    owasp-mobile: M3
+    masvs: NETWORK-3
+
+- id: android_hostname_verifier_allow_all
+  message: "Insecure HostnameVerifier that returns true unconditionally"
+  type: RegexAnd
+  pattern:
+    - 'HostnameVerifier'
+    - 'return true'
+  severity: high
+  metadata:
+    cwe: CWE-297
+
+- id: android_webview_js_enabled
+  message: "WebView JavaScript enabled"
+  type: Regex
+  pattern: 'setJavaScriptEnabled\(\s*true\s*\)'
+  severity: warning
+  metadata:
+    cwe: CWE-749
+    owasp-mobile: M7
+
+- id: android_webview_addjsinterface
+  message: "WebView addJavascriptInterface — bridge to native code"
+  type: Regex
+  pattern: 'addJavascriptInterface\s*\('
+  severity: high
+  metadata:
+    cwe: CWE-749
+
+- id: android_webview_file_access
+  message: "WebView setAllowFileAccess(true) — local file read enabled"
+  type: Regex
+  pattern: 'setAllowFileAccess(?:FromFileURLs|FromFileURLs)?\s*\(\s*true\s*\)'
+  severity: warning
+  metadata:
+    cwe: CWE-200
+
+- id: android_webview_universal_access
+  message: "WebView setAllowUniversalAccessFromFileURLs(true)"
+  type: Regex
+  pattern: 'setAllowUniversalAccessFromFileURLs\s*\(\s*true\s*\)'
+  severity: high
+  metadata:
+    cwe: CWE-264
+
+- id: android_webview_debug
+  message: "WebView debugging enabled (setWebContentsDebuggingEnabled)"
+  type: Regex
+  pattern: 'setWebContentsDebuggingEnabled\s*\(\s*true\s*\)'
+  severity: warning
+  metadata:
+    cwe: CWE-489
+
+- id: android_external_storage_write
+  message: "Write to external storage (data may be world-readable on old devices)"
+  type: Regex
+  pattern: 'getExternalStorage(?:Public)?Directory\s*\(|Environment\.getExternalStorageDirectory'
+  severity: warning
+  metadata:
+    cwe: CWE-276
+
+- id: android_world_readable_writable
+  message: "MODE_WORLD_READABLE / MODE_WORLD_WRITEABLE used"
+  type: Regex
+  pattern: 'MODE_WORLD_(?:READABLE|WRITEABLE)'
+  severity: high
+  metadata:
+    cwe: CWE-276
+
+- id: android_runtime_exec
+  message: "Runtime.exec() invocation — possible command injection"
+  type: Regex
+  pattern: 'Runtime\.getRuntime\(\)\.exec\s*\('
+  severity: warning
+  metadata:
+    cwe: CWE-78
+
+- id: android_dynamic_code_load
+  message: "DexClassLoader / PathClassLoader dynamic code load"
+  type: Regex
+  pattern: '(?:DexClassLoader|PathClassLoader|InMemoryDexClassLoader|BaseDexClassLoader)\s*\('
+  severity: warning
+  metadata:
+    cwe: CWE-470
+
+- id: android_reflection_invoke
+  message: "Reflection invocation (Method.invoke / Class.forName)"
+  type: Regex
+  pattern: '(?:Class\.forName|Method\.invoke)\s*\('
+  severity: info
+  metadata:
+    cwe: CWE-470
+
+- id: android_log_sensitive
+  message: "Log statements present (may leak sensitive data in production)"
+  type: Regex
+  pattern: '\bLog\.[vdiwe]\s*\('
+  severity: info
+  metadata:
+    cwe: CWE-532
+
+- id: android_stdout_println
+  message: "System.out / System.err.println in production code"
+  type: Regex
+  pattern: 'System\.(?:out|err)\.println\s*\('
+  severity: info
+  metadata:
+    cwe: CWE-532
+
+- id: android_random_insecure
+  message: "java.util.Random — predictable PRNG (use SecureRandom)"
+  type: Regex
+  pattern: '\bnew\s+java\.util\.Random\s*\(|^\s*Random\s+\w+\s*=\s*new\s+Random'
+  severity: warning
+  input_case: sensitive
+  metadata:
+    cwe: CWE-330
+
+- id: android_md5
+  message: "MD5 hash — cryptographically broken"
+  type: Regex
+  pattern: 'MessageDigest\.getInstance\s*\(\s*"MD5"\s*\)'
+  severity: warning
+  metadata:
+    cwe: CWE-327
+
+- id: android_sha1
+  message: "SHA-1 hash — deprecated for security"
+  type: Regex
+  pattern: 'MessageDigest\.getInstance\s*\(\s*"SHA-?1"\s*\)'
+  severity: info
+  metadata:
+    cwe: CWE-327
+
+- id: android_des_cipher
+  message: "DES / DESede cipher — broken / weak"
+  type: Regex
+  pattern: 'Cipher\.getInstance\s*\(\s*"(?:DES(?:ede)?|3DES)(?:/[^"]*)?"\s*\)'
+  severity: high
+  metadata:
+    cwe: CWE-327
+
+- id: android_rc4
+  message: "RC4 cipher — broken"
+  type: Regex
+  pattern: 'Cipher\.getInstance\s*\(\s*"RC4(?:/[^"]*)?"\s*\)'
+  severity: high
+  metadata:
+    cwe: CWE-327
+
+- id: android_aes_ecb
+  message: "AES in ECB mode — leaks plaintext patterns"
+  type: Regex
+  pattern: 'Cipher\.getInstance\s*\(\s*"AES/ECB[^"]*"\s*\)'
+  severity: high
+  metadata:
+    cwe: CWE-327
+
+- id: android_pbe_iteration_low
+  message: "PBE / PBKDF2 iteration count below 10000 — weak password hashing"
+  type: Regex
+  pattern: 'PBEKeySpec\s*\([^)]*?,\s*\d{1,4}\s*[,)]'
+  severity: warning
+  metadata:
+    cwe: CWE-916
+
+- id: android_static_iv
+  message: "Possibly static IV in IvParameterSpec"
+  type: Regex
+  pattern: 'new\s+IvParameterSpec\s*\(\s*"[^"]+"\.getBytes'
+  severity: warning
+  metadata:
+    cwe: CWE-329
+
+- id: android_intent_implicit_pii
+  message: "Implicit Intent broadcast (no setPackage) may leak data"
+  type: Regex
+  pattern: '\bsendBroadcast\s*\(\s*new\s+Intent\s*\([^)]*\)\s*\)'
+  severity: info
+  metadata:
+    cwe: CWE-927
+
+- id: android_clipboard_listener
+  message: "Clipboard listener — possible password / token capture"
+  type: Regex
+  pattern: 'addPrimaryClipChangedListener\s*\('
+  severity: warning
+  metadata:
+    cwe: CWE-200
+
+- id: android_tap_jacking_no_secure_flag
+  message: "Activity without FLAG_SECURE may allow screen capture"
+  type: Regex
+  pattern: 'getWindow\(\)\.setFlags\(\s*WindowManager\.LayoutParams\.FLAG_SECURE'
+  severity: info
+  metadata:
+    cwe: CWE-1021
+
+- id: android_root_check_keyword
+  message: "Root-detection / Magisk reference (binary or string)"
+  type: Regex
+  pattern: '(?:isDeviceRooted|RootBeer|busybox|magisk|/system/xbin/su)'
+  severity: info
+  metadata:
+    cwe: CWE-1244
+
+- id: android_hardcoded_credential
+  message: "Hardcoded password/secret-like assignment"
+  type: Regex
+  pattern: '\b(?:password|passwd|pwd|secret|token|apikey|api_key)\b\s*=\s*"[^"]{6,}"'
+  severity: warning
+  input_case: sensitive
+  metadata:
+    cwe: CWE-798

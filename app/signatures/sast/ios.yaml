@@ -1,0 +1,132 @@
+# iOS SAST patterns (Swift / Objective-C).
+- id: ios_url_session_allow_invalid_certs
+  message: "URLSession allows invalid certs (TrustKit / NSURLSession delegate that accepts all)"
+  type: Regex
+  pattern: 'URLSessionDelegate.*didReceive.*NSURLAuthenticationMethodServerTrust'
+  severity: warning
+  metadata:
+    cwe: CWE-295
+
+- id: ios_allow_arbitrary_loads_in_code
+  message: "ATS bypass attempted from code"
+  type: Regex
+  pattern: 'NSAllowsArbitraryLoads'
+  severity: warning
+  metadata:
+    cwe: CWE-319
+
+- id: ios_webview_javascript
+  message: "WKWebView/UIWebView with JavaScript enabled"
+  type: Regex
+  pattern: 'javaScriptEnabled\s*=\s*true'
+  severity: info
+  metadata:
+    cwe: CWE-749
+
+- id: ios_uiwebview_deprecated
+  message: "UIWebView usage (deprecated, insecure) — migrate to WKWebView"
+  type: Regex
+  pattern: '\bUIWebView\b'
+  severity: warning
+  metadata:
+    cwe: CWE-1104
+
+- id: ios_nslog
+  message: "NSLog / print statements — may leak data"
+  type: Regex
+  pattern: '\b(?:NSLog|print)\s*\('
+  severity: info
+  metadata:
+    cwe: CWE-532
+
+- id: ios_md5
+  message: "MD5 (CC_MD5 / Insecure.MD5)"
+  type: Regex
+  pattern: '\bCC_MD5\s*\(|Insecure\.MD5'
+  severity: warning
+  metadata:
+    cwe: CWE-327
+
+- id: ios_sha1
+  message: "SHA-1 (CC_SHA1 / Insecure.SHA1)"
+  type: Regex
+  pattern: '\bCC_SHA1\s*\(|Insecure\.SHA1'
+  severity: info
+  metadata:
+    cwe: CWE-327
+
+- id: ios_des_cipher
+  message: "DES / 3DES cipher usage"
+  type: Regex
+  pattern: 'kCCAlgorithm(?:DES|3DES)'
+  severity: high
+  metadata:
+    cwe: CWE-327
+
+- id: ios_rc4
+  message: "RC4 cipher usage"
+  type: Regex
+  pattern: 'kCCAlgorithmRC4'
+  severity: high
+  metadata:
+    cwe: CWE-327
+
+- id: ios_aes_ecb
+  message: "AES in ECB mode"
+  type: Regex
+  pattern: 'kCCOptionECBMode'
+  severity: high
+  metadata:
+    cwe: CWE-327
+
+- id: ios_userdefaults_secret
+  message: "Storing secret in NSUserDefaults / UserDefaults"
+  type: Regex
+  pattern: 'UserDefaults.*\.set\s*\([^,]+,\s*forKey:\s*"(?:password|passwd|pwd|secret|token|api_?key)"'
+  severity: warning
+  input_case: sensitive
+  metadata:
+    cwe: CWE-922
+
+- id: ios_keychain_no_access_control
+  message: "Keychain item without kSecAttrAccessible*WhenUnlockedThisDeviceOnly"
+  type: RegexAnd
+  pattern:
+    - 'SecItemAdd\s*\('
+    - 'kSecClass'
+  severity: info
+  metadata:
+    cwe: CWE-922
+
+- id: ios_random_arc4random
+  message: "arc4random / arc4random_uniform — adequate but prefer SecRandomCopyBytes for crypto"
+  type: Regex
+  pattern: '\barc4random(?:_uniform)?\s*\('
+  severity: info
+  metadata:
+    cwe: CWE-330
+
+- id: ios_hardcoded_credential
+  message: "Hardcoded password/secret-like assignment"
+  type: Regex
+  pattern: '\b(?:password|passwd|pwd|secret|token|apiKey|api_key)\b\s*[:=]\s*"[^"]{6,}"'
+  severity: warning
+  input_case: sensitive
+  metadata:
+    cwe: CWE-798
+
+- id: ios_jailbreak_check
+  message: "Jailbreak detection reference"
+  type: Regex
+  pattern: '/Applications/Cydia\.app|/private/var/lib/apt|/bin/bash|isJailbroken'
+  severity: info
+  metadata:
+    cwe: CWE-1244
+
+- id: ios_url_scheme_injection
+  message: "openURL with user-controlled string"
+  type: Regex
+  pattern: 'UIApplication\.shared\.open\s*\(\s*URL\s*\('
+  severity: info
+  metadata:
+    cwe: CWE-939

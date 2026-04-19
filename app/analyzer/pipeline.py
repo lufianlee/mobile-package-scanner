@@ -9,7 +9,22 @@ from typing import Any
 
 from sqlmodel import Session
 
-from app.analyzer import android, ios
+from app.analyzer import (
+    android,
+    android_cert,
+    android_libs,
+    code_sast,
+    hardcoded_files,
+    ios,
+    ios_ats,
+    ios_binary_sec,
+    manifest_security,
+    network_security,
+    permissions_db,
+    sensitive_api,
+    trackers,
+    url_extractor,
+)
 from app.analyzer.entropy import is_high_entropy
 from app.analyzer.regex_scanner import (
     Candidate,
@@ -27,6 +42,9 @@ from app.db import engine
 from app.models import Platform, Scan, ScanStatus
 
 log = logging.getLogger(__name__)
+
+# Mach-O `__cstring` extraction can produce huge string tables; cap at sane number.
+MAX_BINARY_STRINGS = 50_000
 
 
 def detect_platform(filename: str) -> Platform:
@@ -51,9 +69,8 @@ def _update(scan_id: int, **fields: Any) -> None:
 
 
 def _cand_to_dict(c: Candidate) -> dict[str, Any]:
-    """Candidate dict for storage. Raw value retained per analyst request."""
     d = asdict(c)
-    d.pop("context", None)  # context can be large; not needed in report
+    d.pop("context", None)
     return d
 
 
@@ -131,7 +148,9 @@ def run_scan(scan_id: int) -> None:
         )
 
 
-# ----------------- Android pipeline -----------------
+# =======================================================================
+# Android pipeline
+# =======================================================================
 
 def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
     base_apk, all_apks = android.prepare_android_input(apk_path, workdir)
@@ -142,8 +161,9 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
         package_name=app.package_name or None,
         version=app.version_name or None,
     )
-
     _update(scan_id, status=ScanStatus.SCANNING)
+
+    # ---- extraction ----
     extract_to = workdir / "unpacked"
     files: list[Path] = []
     for i, apk in enumerate(all_apks):
@@ -152,7 +172,8 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
             files.extend(android.extract_apk_files(apk, sub_dest))
         except RuntimeError as e:
             log.warning("skip apk %s: %s", apk.name, e)
-    # Aggregate DEX strings across all APKs in the bundle (split APKs may carry code too).
+
+    # Aggregate DEX strings across the bundle
     dex_strings: list[str] = list(app.dex_strings)
     for apk in all_apks:
         if apk == base_apk:
@@ -163,14 +184,14 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
         except RuntimeError as e:
             log.debug("skip dex parse for split %s: %s", apk.name, e)
 
+    # ---- regex + entropy candidates (for L3 LLM filter) ----
     rules = load_rules()
     regex_cands = _regex_candidates(files, extract_to, rules)
-    # Also scan DEX-extracted strings with same regex set
     regex_cands.extend(scan_strings(dex_strings, "dex://strings", rules))
     entropy_cands = _entropy_candidates(dex_strings, "dex://strings")
-
     all_cands = regex_cands + entropy_cands
 
+    # ---- manifest summary + structural ----
     manifest_summary = {
         "package": app.package_name,
         "version": app.version_name,
@@ -194,6 +215,28 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
         for c in regex_cands[:80]
     ]
 
+    # ---- new analyzers ----
+    xml_root = None
+    try:
+        from androguard.core.apk import APK as _APK
+        xml_root = _APK(str(base_apk)).get_android_manifest_xml()
+    except Exception as e:
+        log.warning("manifest xml reload failed: %s", e)
+
+    ms_findings = manifest_security.analyze_manifest(xml_root, app.package_name)
+    perms_classified = permissions_db.classify(app.permissions)
+    nsc_result = network_security.analyze_all(extract_to)
+    deep_links_inv = android_libs.deep_links(xml_root)
+    libs_inv = android_libs.inventory(extract_to)
+    cert_info = android_cert.analyze_certificates(str(base_apk))
+    tracker_hits = trackers.detect(dex_strings + [str(p) for p in files])
+    api_hits = sensitive_api.detect(dex_strings)
+    hard_files = hardcoded_files.detect(extract_to)
+    hard_files_findings = hardcoded_files.findings_from(hard_files)
+    indicators = url_extractor.extract_indicators(dex_strings)
+    sast_result = code_sast.run_sast("android", extract_to)
+
+    # ---- persist L1/L2/static results ----
     _update(
         scan_id,
         regex_candidates=[_cand_to_dict(c) for c in regex_cands],
@@ -207,8 +250,20 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
             "receivers": app.receivers,
             "providers": app.providers,
         },
+        manifest_security=ms_findings + hard_files_findings,
+        permissions=perms_classified,
+        network_security_config=nsc_result,
+        deep_links=deep_links_inv,
+        libraries={"android": libs_inv},
+        certificates=cert_info,
+        trackers=tracker_hits,
+        sensitive_apis=api_hits,
+        hardcoded_files=hard_files,
+        network_indicators=indicators,
+        code_sast=sast_result,
     )
 
+    # ---- L3 LLM filter ----
     _maybe_run_llm(
         scan_id=scan_id,
         platform="android",
@@ -222,28 +277,33 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
     )
 
 
-# ----------------- iOS pipeline -----------------
+# =======================================================================
+# iOS pipeline
+# =======================================================================
 
 def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
     extract_to = workdir / "unpacked"
-    app, _binary = ios.parse_ipa(ipa_path, extract_to)
+    app, binary_path = ios.parse_ipa(ipa_path, extract_to)
     _update(
         scan_id,
         app_name=app.app_name or None,
         package_name=app.bundle_id or None,
         version=app.version or None,
     )
-
     _update(scan_id, status=ScanStatus.SCANNING)
-    bundle = next((p for p in (extract_to / "Payload").iterdir()
-                   if p.is_dir() and p.suffix == ".app"),
-                  None) if (extract_to / "Payload").is_dir() else None
+
+    bundle = next(
+        (p for p in (extract_to / "Payload").iterdir()
+         if p.is_dir() and p.suffix == ".app"),
+        None,
+    ) if (extract_to / "Payload").is_dir() else None
     text_files = ios.collect_text_files(bundle) if bundle else []
 
     rules = load_rules()
     regex_cands = _regex_candidates(text_files, extract_to, rules)
-    regex_cands.extend(scan_strings(app.binary_strings, "macho://cstring", rules))
-    entropy_cands = _entropy_candidates(app.binary_strings, "macho://cstring")
+    macho_strings = app.binary_strings[:MAX_BINARY_STRINGS]
+    regex_cands.extend(scan_strings(macho_strings, "macho://cstring", rules))
+    entropy_cands = _entropy_candidates(macho_strings, "macho://cstring")
     all_cands = regex_cands + entropy_cands
 
     manifest_summary = {
@@ -262,6 +322,16 @@ def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
         for c in regex_cands[:80]
     ]
 
+    # New analyzers
+    binary_result = ios_binary_sec.analyze_binary(binary_path) if binary_path else \
+        {"flags": {}, "findings": [], "errors": ["no binary found"]}
+    ats_result = ios_ats.analyze_ats(app.ats)
+    framework_list = ios_ats.list_frameworks(bundle) if bundle else []
+    hard_files = hardcoded_files.detect(extract_to)
+    hard_files_findings = hardcoded_files.findings_from(hard_files)
+    indicators = url_extractor.extract_indicators(macho_strings)
+    sast_result = code_sast.run_sast("ios", extract_to)
+
     _update(
         scan_id,
         regex_candidates=[_cand_to_dict(c) for c in regex_cands],
@@ -270,8 +340,15 @@ def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
             "summary": manifest_summary,
             "permissions": app.permissions,
             "url_schemes": app.url_schemes,
-            "libraries": app.binary_libraries[:200],
         },
+        manifest_security=hard_files_findings,
+        libraries={"ios_frameworks": framework_list,
+                   "linked_libraries": app.binary_libraries[:200]},
+        hardcoded_files=hard_files,
+        network_indicators=indicators,
+        code_sast=sast_result,
+        binary_security=binary_result,
+        ats_analysis=ats_result,
     )
 
     _maybe_run_llm(
@@ -287,7 +364,9 @@ def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
     )
 
 
-# ----------------- Shared LLM stage -----------------
+# =======================================================================
+# Shared LLM stage
+# =======================================================================
 
 def _maybe_run_llm(
     *,
@@ -315,8 +394,6 @@ def _maybe_run_llm(
         _update(scan_id, llm_metadata={"error": f"client_init: {e}"})
         return
 
-    # Prioritize: keep ALL regex hits (high signal), fill remainder with entropy
-    # hits, then cap at bedrock_max_candidates_for_llm to bound LLM cost+latency.
     regex_only = [c for c in candidates if c.rule_id != "entropy_high"]
     entropy_only = [c for c in candidates if c.rule_id == "entropy_high"]
     cap = settings.bedrock_max_candidates_for_llm

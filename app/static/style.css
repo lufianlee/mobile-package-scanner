@@ -216,3 +216,10 @@ ul.cols-2 {
   word-break: break-all;
   max-width: none;
 }
+
+.perm-dangerous { background: #fee2e2; color: #991b1b; padding: 0.1rem 0.5rem; border-radius: 4px; font-weight: 600; }
+.perm-signature { background: #ede9fe; color: #5b21b6; padding: 0.1rem 0.5rem; border-radius: 4px; font-weight: 600; }
+.perm-signatureOrSystem { background: #ede9fe; color: #5b21b6; padding: 0.1rem 0.5rem; border-radius: 4px; font-weight: 600; }
+.perm-normal { background: #dbeafe; color: #1e40af; padding: 0.1rem 0.5rem; border-radius: 4px; }
+.perm-custom { background: #fef3c7; color: #92400e; padding: 0.1rem 0.5rem; border-radius: 4px; }
+.perm-unknown { background: #f3f4f6; color: #4b5563; padding: 0.1rem 0.5rem; border-radius: 4px; }

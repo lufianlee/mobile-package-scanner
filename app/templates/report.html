@@ -3,7 +3,9 @@
 {% block content %}
 
 {% set status_value = scan.status.value if scan.status.value is defined else scan.status %}
+{% set platform = scan.platform.value if scan.platform.value is defined else scan.platform %}
 
+{# -------- Header -------- #}
 <section class="card">
   <div class="report-header">
     <div>
@@ -12,22 +14,17 @@
     </div>
     <span class="status status-{{ status_value }} status-lg">{{ status_value }}</span>
   </div>
-
   <dl class="meta">
-    <dt>플랫폼</dt><dd>{{ scan.platform.value if scan.platform.value is defined else scan.platform }}</dd>
+    <dt>플랫폼</dt><dd>{{ platform }}</dd>
     <dt>SHA-256</dt><dd class="mono">{{ scan.sha256 }}</dd>
     <dt>크기</dt><dd>{{ "%.2f"|format(scan.size_bytes / 1048576) }} MB</dd>
     <dt>생성</dt><dd>{{ scan.created_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</dd>
-    {% if scan.completed_at %}
-    <dt>완료</dt><dd>{{ scan.completed_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</dd>
-    {% endif %}
+    {% if scan.completed_at %}<dt>완료</dt><dd>{{ scan.completed_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</dd>{% endif %}
   </dl>
-
-  {% if scan.error %}
-    <p class="error"><strong>오류:</strong> {{ scan.error }}</p>
-  {% endif %}
+  {% if scan.error %}<p class="error"><strong>오류:</strong> {{ scan.error }}</p>{% endif %}
 </section>
 
+{# -------- LLM executive summary -------- #}
 {% if scan.llm_summary %}
 <section class="card">
   <h3>경영진 요약 <span class="badge-llm">LLM</span></h3>
@@ -35,44 +32,30 @@
 </section>
 {% endif %}
 
+{# -------- Structural findings -------- #}
 {% if scan.structural_findings %}
 <section class="card">
   <h3>구조적 취약점 <span class="badge-llm">LLM</span> · {{ scan.structural_findings|length }}건</h3>
   {% for f in scan.structural_findings %}
     <article class="finding severity-{{ f.severity }}">
-      <h4>
-        <span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span>
-        {{ f.title }}
+      <h4><span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}
         {% if f.cwe %}<span class="cwe">{{ f.cwe }}</span>{% endif %}
-        {% if f.category %}<span class="cat">{{ f.category }}</span>{% endif %}
-      </h4>
+        {% if f.category %}<span class="cat">{{ f.category }}</span>{% endif %}</h4>
       <p>{{ f.description }}</p>
-      {% if f.exploit_scenario %}
-      <p class="kv"><strong>공격 시나리오</strong> · {{ f.exploit_scenario }}</p>
-      {% endif %}
-      {% if f.remediation %}
-      <p class="kv"><strong>조치 방안</strong> · {{ f.remediation }}</p>
-      {% endif %}
-      {% if f.evidence %}
-      <ul class="evidence">
-        {% for e in f.evidence %}<li class="mono">{{ e }}</li>{% endfor %}
-      </ul>
-      {% endif %}
+      {% if f.exploit_scenario %}<p class="kv"><strong>공격 시나리오</strong> · {{ f.exploit_scenario }}</p>{% endif %}
+      {% if f.remediation %}<p class="kv"><strong>조치</strong> · {{ f.remediation }}</p>{% endif %}
+      {% if f.evidence %}<ul class="evidence">{% for e in f.evidence %}<li class="mono">{{ e }}</li>{% endfor %}</ul>{% endif %}
     </article>
   {% endfor %}
 </section>
 {% endif %}
 
+{# -------- Confirmed secrets -------- #}
 <section class="card">
   <h3>확정된 Secret / PII <span class="badge-llm">LLM 필터링</span> · {{ scan.confirmed_secrets|length }}건</h3>
   {% if scan.confirmed_secrets %}
   <table>
-    <thead>
-      <tr>
-        <th>카테고리</th><th>key=value</th><th>위치</th>
-        <th>심각도</th><th>신뢰도</th><th>근거</th>
-      </tr>
-    </thead>
+    <thead><tr><th>카테고리</th><th>key=value</th><th>위치</th><th>심각도</th><th>신뢰도</th><th>근거</th></tr></thead>
     <tbody>
     {% for c in scan.confirmed_secrets %}
       <tr>
@@ -86,53 +69,325 @@
     {% endfor %}
     </tbody>
   </table>
-  {% else %}
-    <p class="hint">LLM 필터링 결과 확정된 항목이 없습니다.</p>
-  {% endif %}
+  {% else %}<p class="hint">LLM 필터링 결과 확정된 항목이 없습니다.</p>{% endif %}
 </section>
 
+{# ====================================================================
+   STATIC ANALYSIS
+   ==================================================================== #}
+
+{# -------- Manifest security (Android) -------- #}
+{% if scan.manifest_security %}
+<section class="card">
+  <h3>매니페스트·구성 보안 점검 · {{ scan.manifest_security|length }}건</h3>
+  {% for f in scan.manifest_security %}
+    <article class="finding severity-{{ f.severity }}">
+      <h4><span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}
+        {% if f.cwe %}<span class="cwe">{{ f.cwe }}</span>{% endif %}</h4>
+      <p>{{ f.description }}</p>
+      {% if f.remediation %}<p class="kv"><strong>조치</strong> · {{ f.remediation }}</p>{% endif %}
+      {% if f.evidence %}<ul class="evidence">{% for e in f.evidence %}<li class="mono">{{ e }}</li>{% endfor %}</ul>{% endif %}
+    </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{# -------- Permissions -------- #}
+{% if scan.permissions %}
+<section class="card">
+  <h3>권한 분류 · {{ scan.permissions|length }}개</h3>
+  <table>
+    <thead><tr><th>권한</th><th>레벨</th><th>설명</th><th>남용 위험</th></tr></thead>
+    <tbody>
+    {% for p in scan.permissions %}
+      <tr>
+        <td class="mono">{{ p.name }}</td>
+        <td><span class="perm-{{ p.level }}">{{ p.level }}</span></td>
+        <td>{{ p.info }}</td>
+        <td>{% if p.abuse_risk %}<span class="sev-tag sev-high">위험</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{# -------- Network Security Config (Android) -------- #}
+{% if scan.network_security_config %}
+<section class="card">
+  <h3>Network Security Config</h3>
+  {% if scan.network_security_config.present %}
+    {% for f in scan.network_security_config.findings %}
+    <article class="finding severity-{{ f.severity }}">
+      <h4><span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</h4>
+      <p>{{ f.description }}</p>
+      {% if f.remediation %}<p class="kv"><strong>조치</strong> · {{ f.remediation }}</p>{% endif %}
+    </article>
+    {% endfor %}
+    <details><summary>NSC 원본 파싱 결과 펼치기</summary>
+      <pre class="mono">{{ scan.network_security_config.configs | tojson(indent=2) }}</pre>
+    </details>
+  {% else %}<p class="hint">network_security_config.xml 미존재 (플랫폼 기본값 사용 중).</p>{% endif %}
+</section>
+{% endif %}
+
+{# -------- Deep Links (Android) -------- #}
+{% if scan.deep_links %}
+<section class="card">
+  <h3>딥링크 / Browsable Activity · {{ scan.deep_links|length }}건</h3>
+  <table>
+    <thead><tr><th>액티비티</th><th>스킴</th><th>호스트</th><th>경로 패턴</th><th>autoVerify</th></tr></thead>
+    <tbody>
+    {% for d in scan.deep_links %}
+      <tr>
+        <td class="mono">{{ d.activity }}</td>
+        <td class="mono">{{ d.schemes|join(', ') }}</td>
+        <td class="mono">{{ d.hosts|join(', ') or '-' }}</td>
+        <td class="mono">{{ d.paths|join(', ') or '-' }}</td>
+        <td>{{ '✓' if d.auto_verify else '' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{# -------- Trackers / SDKs -------- #}
+{% if scan.trackers %}
+<section class="card">
+  <h3>트래커 / SDK 탐지 · {{ scan.trackers|length }}건</h3>
+  <table>
+    <thead><tr><th>이름</th><th>카테고리</th><th>매치된 시그니처</th></tr></thead>
+    <tbody>
+    {% for t in scan.trackers %}
+      <tr>
+        <td>{{ t.name }}</td>
+        <td>{{ t.category }}</td>
+        <td class="mono">{{ t.signatures_matched|join(', ') }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{# -------- Sensitive APIs (Android) -------- #}
+{% if scan.sensitive_apis %}
+<section class="card">
+  <h3>민감 API 사용 탐지 · {{ scan.sensitive_apis|length }}건</h3>
+  <table>
+    <thead><tr><th>심각도</th><th>제목</th><th>매처</th><th>CWE</th><th>조치</th></tr></thead>
+    <tbody>
+    {% for a in scan.sensitive_apis %}
+      <tr>
+        <td><span class="sev-tag sev-{{ a.severity }}">{{ a.severity }}</span></td>
+        <td>{{ a.title }}</td>
+        <td class="mono">{{ a.needle }}</td>
+        <td>{{ a.cwe or '-' }}</td>
+        <td>{{ a.remediation or '-' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{# -------- Code SAST -------- #}
+{% if scan.code_sast and scan.code_sast.findings %}
+<section class="card">
+  <h3>코드 SAST · {{ scan.code_sast.findings|length }}건 (스캔 파일 {{ scan.code_sast.files_scanned }}개)</h3>
+  {% for f in scan.code_sast.findings %}
+    <article class="finding severity-{{ f.severity }}">
+      <h4><span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.message }}
+        {% if f.cwe %}<span class="cwe">{{ f.cwe }}</span>{% endif %}
+        {% if f.owasp_mobile %}<span class="cat">{{ f.owasp_mobile }}</span>{% endif %}
+        {% if f.masvs %}<span class="cat">{{ f.masvs }}</span>{% endif %}</h4>
+      <p class="mono">rule_id: {{ f.id }}</p>
+      {% if f.files %}
+      <ul class="evidence">
+        {% for path, lines in f.files.items() %}<li class="mono">{{ path }} : {{ lines }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </article>
+  {% endfor %}
+  {% if scan.code_sast.errors %}<p class="hint">스캔 오류: {{ scan.code_sast.errors|join('; ') }}</p>{% endif %}
+</section>
+{% endif %}
+
+{# -------- Hardcoded files -------- #}
+{% if scan.hardcoded_files %}
+{% set hf = scan.hardcoded_files %}
+{% if hf.keystores or hf.private_keys or hf.certificates or hf.public_keys or hf.encrypted %}
+<section class="card">
+  <h3>패키지 내 키/인증서 파일</h3>
+  {% if hf.keystores %}<h4>키스토어 ({{ hf.keystores|length }})</h4><ul>{% for k in hf.keystores %}<li class="mono">{{ k.path }} ({{ k.size_bytes }} B)</li>{% endfor %}</ul>{% endif %}
+  {% if hf.private_keys %}<h4>개인키 ({{ hf.private_keys|length }})</h4><ul>{% for k in hf.private_keys %}<li class="mono">{{ k.path }}</li>{% endfor %}</ul>{% endif %}
+  {% if hf.certificates %}<h4>인증서 ({{ hf.certificates|length }})</h4><ul>{% for k in hf.certificates %}<li class="mono">{{ k.path }}</li>{% endfor %}</ul>{% endif %}
+  {% if hf.public_keys %}<h4>공개키 ({{ hf.public_keys|length }})</h4><ul>{% for k in hf.public_keys %}<li class="mono">{{ k.path }}</li>{% endfor %}</ul>{% endif %}
+  {% if hf.encrypted %}<h4>암호화 블롭 ({{ hf.encrypted|length }})</h4><ul>{% for k in hf.encrypted %}<li class="mono">{{ k.path }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% endif %}
+{% endif %}
+
+{# -------- Certificates (Android signing) -------- #}
+{% if scan.certificates and scan.certificates.certificates %}
+<section class="card">
+  <h3>서명 인증서 (Android)</h3>
+  <p class="hint">서명 스킴: V1={{ scan.certificates.v1_signed }}, V2={{ scan.certificates.v2_signed }}, V3={{ scan.certificates.v3_signed }}</p>
+  {% for c in scan.certificates.certificates %}
+  <article class="finding {% if c.is_debug_cert %}severity-high{% elif c.weak_hash %}severity-medium{% else %}severity-low{% endif %}">
+    <h4>
+      Subject: {{ c.subject }}
+      {% if c.is_debug_cert %}<span class="sev-tag sev-high">DEBUG CERT</span>{% endif %}
+      {% if c.weak_hash %}<span class="sev-tag sev-medium">WEAK HASH</span>{% endif %}
+    </h4>
+    <dl class="meta">
+      <dt>Issuer</dt><dd>{{ c.issuer }}</dd>
+      <dt>Serial</dt><dd class="mono">{{ c.serial }}</dd>
+      <dt>유효</dt><dd>{{ c.not_before }} → {{ c.not_after }}</dd>
+      <dt>서명 알고리즘</dt><dd>{{ c.signature_algorithm }}</dd>
+      <dt>공개키 알고리즘</dt><dd>{{ c.public_key_algorithm }}</dd>
+      <dt>SHA-1</dt><dd class="mono">{{ c.sha1 }}</dd>
+      <dt>SHA-256</dt><dd class="mono">{{ c.sha256 }}</dd>
+    </dl>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{# -------- Libraries -------- #}
+{% if scan.libraries %}
+<section class="card">
+  <h3>라이브러리 / 프레임워크</h3>
+  {% if scan.libraries.android %}
+    {% set ai = scan.libraries.android %}
+    <p>지원 ABI: <strong>{{ ai.abis_present|join(', ') or '없음' }}</strong>, total .so files: {{ ai.total_so }}</p>
+    {% for abi, sos in ai.by_abi.items() %}
+      <details><summary>{{ abi }} ({{ sos|length }})</summary>
+        <ul>{% for s in sos %}<li class="mono">{{ s.name }} ({{ s.size_bytes }} B)</li>{% endfor %}</ul>
+      </details>
+    {% endfor %}
+  {% endif %}
+  {% if scan.libraries.ios_frameworks %}
+    <h4>iOS Frameworks ({{ scan.libraries.ios_frameworks|length }})</h4>
+    <ul>{% for f in scan.libraries.ios_frameworks %}<li class="mono">{{ f.name }} [{{ f.kind }}, {{ f.size_bytes }} B]</li>{% endfor %}</ul>
+  {% endif %}
+  {% if scan.libraries.linked_libraries %}
+    <details><summary>링크된 라이브러리 ({{ scan.libraries.linked_libraries|length }})</summary>
+      <ul>{% for l in scan.libraries.linked_libraries %}<li class="mono">{{ l }}</li>{% endfor %}</ul>
+    </details>
+  {% endif %}
+</section>
+{% endif %}
+
+{# -------- iOS Binary Security -------- #}
+{% if scan.binary_security and (scan.binary_security.flags or scan.binary_security.findings) %}
+<section class="card">
+  <h3>iOS Mach-O 바이너리 보안 플래그</h3>
+  {% if scan.binary_security.flags %}
+  <dl class="meta">
+    {% for k, v in scan.binary_security.flags.items() %}
+      <dt>{{ k }}</dt><dd class="mono">{{ v }}</dd>
+    {% endfor %}
+  </dl>
+  {% endif %}
+  {% for f in scan.binary_security.findings %}
+    <article class="finding severity-{{ f.severity }}">
+      <h4><span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}
+        {% if f.cwe %}<span class="cwe">{{ f.cwe }}</span>{% endif %}</h4>
+      <p>{{ f.description }}</p>
+      {% if f.remediation %}<p class="kv"><strong>조치</strong> · {{ f.remediation }}</p>{% endif %}
+    </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{# -------- iOS ATS -------- #}
+{% if scan.ats_analysis and (scan.ats_analysis.global or scan.ats_analysis.findings) %}
+<section class="card">
+  <h3>App Transport Security (iOS)</h3>
+  {% if scan.ats_analysis.global %}
+  <dl class="meta">
+    {% for k, v in scan.ats_analysis.global.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+  </dl>
+  {% endif %}
+  {% if scan.ats_analysis.domains %}
+  <h4>Exception Domains ({{ scan.ats_analysis.domains|length }})</h4>
+  <table>
+    <thead><tr><th>호스트</th><th>평문 허용</th><th>최소 TLS</th><th>PFS</th><th>서브도메인</th></tr></thead>
+    <tbody>
+    {% for d in scan.ats_analysis.domains %}
+      <tr>
+        <td class="mono">{{ d.host }}</td>
+        <td>{{ '✓' if d.allows_insecure_http else '' }}</td>
+        <td>{{ d.min_tls }}</td>
+        <td>{{ '✓' if d.requires_forward_secrecy else '' }}</td>
+        <td>{{ '✓' if d.includes_subdomains else '' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% for f in scan.ats_analysis.findings %}
+    <article class="finding severity-{{ f.severity }}">
+      <h4><span class="sev-tag sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</h4>
+      <p>{{ f.description }}</p>
+    </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{# -------- Network indicators -------- #}
+{% if scan.network_indicators %}
+{% set ni = scan.network_indicators %}
+{% if ni.urls or ni.emails or ni.ips or ni.domains %}
+<section class="card">
+  <h3>하드코딩된 네트워크 식별자</h3>
+  {% if ni.urls %}<details open><summary>URLs ({{ ni.urls|length }})</summary>
+    <table><thead><tr><th>URL</th><th>호스트</th><th>스킴</th><th>등장 횟수</th></tr></thead><tbody>
+    {% for u in ni.urls[:200] %}<tr><td class="mono raw-value">{{ u.value }}</td><td class="mono">{{ u.host }}</td><td>{{ u.scheme }}</td><td>{{ u.count }}</td></tr>{% endfor %}
+    </tbody></table>{% if ni.urls|length > 200 %}<p class="hint">상위 200건만 표시.</p>{% endif %}
+  </details>{% endif %}
+  {% if ni.emails %}<details><summary>Emails ({{ ni.emails|length }})</summary>
+    <ul>{% for e in ni.emails[:200] %}<li class="mono raw-value">{{ e.value }} ({{ e.count }})</li>{% endfor %}</ul>
+  </details>{% endif %}
+  {% if ni.ips %}<details><summary>IPs ({{ ni.ips|length }})</summary>
+    <ul>{% for i in ni.ips[:200] %}<li class="mono raw-value">{{ i.value }}{% if i.private %} <span class="cat">private</span>{% endif %} ({{ i.count }})</li>{% endfor %}</ul>
+  </details>{% endif %}
+  {% if ni.domains %}<details><summary>Domains ({{ ni.domains|length }})</summary>
+    <ul class="cols-2">{% for d in ni.domains[:300] %}<li class="mono">{{ d.value }} ({{ d.count }})</li>{% endfor %}</ul>
+  </details>{% endif %}
+</section>
+{% endif %}
+{% endif %}
+
+{# -------- Raw L1/L2 candidate dumps (collapsed) -------- #}
 <section class="card">
   <h3>L1 정규식 후보 (필터링 전) · {{ scan.regex_candidates|length }}건</h3>
-  <details>
-    <summary>전체 펼치기</summary>
+  <details><summary>전체 펼치기</summary>
     {% if scan.regex_candidates %}
-    <table>
-      <thead><tr><th>룰</th><th>카테고리</th><th>위치</th><th>key=value</th></tr></thead>
-      <tbody>
-      {% for c in scan.regex_candidates %}
-        <tr>
-          <td>{{ c.rule_id }}</td>
-          <td>{{ c.category }}</td>
-          <td class="mono path-cell">{{ c.file_path }}:{{ c.line_number }}</td>
-          <td class="mono raw-value">{% if c.key %}{{ c.key }}={% endif %}{{ c.value or c.masked_value }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+    <table><thead><tr><th>룰</th><th>카테고리</th><th>위치</th><th>key=value</th></tr></thead><tbody>
+    {% for c in scan.regex_candidates %}
+      <tr><td>{{ c.rule_id }}</td><td>{{ c.category }}</td>
+        <td class="mono path-cell">{{ c.file_path }}:{{ c.line_number }}</td>
+        <td class="mono raw-value">{% if c.key %}{{ c.key }}={% endif %}{{ c.value or c.masked_value }}</td></tr>
+    {% endfor %}</tbody></table>
     {% else %}<p class="hint">없음</p>{% endif %}
   </details>
 </section>
 
 <section class="card">
   <h3>L2 엔트로피 후보 · {{ scan.entropy_candidates|length }}건</h3>
-  <details>
-    <summary>전체 펼치기</summary>
+  <details><summary>전체 펼치기</summary>
     {% if scan.entropy_candidates %}
-    <ul class="cols-2">
-      {% for c in scan.entropy_candidates %}
-        <li class="mono raw-value">{{ c.value or c.masked_value }}</li>
-      {% endfor %}
-    </ul>
+    <ul class="cols-2">{% for c in scan.entropy_candidates %}<li class="mono raw-value">{{ c.value or c.masked_value }}</li>{% endfor %}</ul>
     {% else %}<p class="hint">없음</p>{% endif %}
   </details>
 </section>
 
 <section class="card">
-  <h3>매니페스트 / 권한</h3>
-  <details {% if scan.manifest_findings %}{% else %}open{% endif %}>
-    <summary>구조 펼치기</summary>
-    <pre class="mono">{{ scan.manifest_findings | tojson(indent=2) }}</pre>
-  </details>
+  <h3>매니페스트 (raw)</h3>
+  <details><summary>구조 펼치기</summary><pre class="mono">{{ scan.manifest_findings | tojson(indent=2) }}</pre></details>
 </section>
 
 <section class="card">
@@ -141,18 +396,13 @@
 </section>
 
 <script>
-  // Persist <details> open state across reloads so scroll/expand survives polling.
   (function () {
     const scanId = "{{ scan.id }}";
     document.querySelectorAll('details').forEach((el, i) => {
       const key = `apka:details:${scanId}:${i}`;
-      try {
-        if (sessionStorage.getItem(key) === '1') el.open = true;
-      } catch (e) { /* sessionStorage may be unavailable */ }
+      try { if (sessionStorage.getItem(key) === '1') el.open = true; } catch (e) {}
       el.addEventListener('toggle', () => {
-        try {
-          sessionStorage.setItem(key, el.open ? '1' : '0');
-        } catch (e) { /* ignore */ }
+        try { sessionStorage.setItem(key, el.open ? '1' : '0'); } catch (e) {}
       });
     });
   })();
@@ -160,8 +410,6 @@
 
 {% if status_value in ('pending','extracting','scanning','llm_filtering') %}
 <script>
-  // Poll status; only reload when it actually changes. Avoids resetting
-  // scroll/expand state every interval while a scan is in progress.
   (function () {
     const scanId = "{{ scan.id }}";
     const lastStatus = "{{ status_value }}";
@@ -173,12 +421,10 @@
         if (r.ok) {
           const data = await r.json();
           if (data && data.status && data.status !== lastStatus) {
-            stopped = true;
-            location.reload();
-            return;
+            stopped = true; location.reload(); return;
           }
         }
-      } catch (e) { /* network blip — try again next tick */ }
+      } catch (e) {}
       setTimeout(poll, 3000);
     }
     setTimeout(poll, 3000);
