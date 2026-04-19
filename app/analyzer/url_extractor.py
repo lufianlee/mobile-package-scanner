@@ -41,14 +41,49 @@ _FALSE_DOMAIN_SUFFIXES = frozenset({
     "common", "api", "impl", "factory", "platform", "auth", "request",
     "response", "client", "server", "test", "debug", "release", "main",
     "build", "manifest", "android.kt", "kt.bin",
+    # Short/common TLDs that are ALSO frequent class/method/package names.
+    # In a mobile APK DEX, these overwhelmingly appear as code identifiers.
+    "tab", "top", "run", "day", "ml", "games", "link", "list", "move",
+    "flow", "state", "row", "column", "page", "mode", "type", "style",
+    "size", "color", "action", "event", "kit", "tools", "box", "arrow",
+    "chip", "card", "menu", "icon", "image", "text", "label", "input",
+    "button", "dialog", "sheet", "bar", "nav", "layout", "direction",
+    "anchor", "origin", "scope",
 })
 
-# Java/Kotlin package prefixes that are obviously not network domains
+# Java/Kotlin package prefixes that are obviously not network domains.
 _PACKAGE_PREFIXES = (
     "com.android.", "androidx.", "kotlin.", "kotlinx.", "java.", "javax.",
     "android.", "org.jetbrains.", "com.google.android.",
     "com.intellij.", "com.fasterxml.", "scala.", "groovy.", "io.netty.",
+    "com.facebook.", "com.google.firebase.", "com.google.gson.",
+    "com.squareup.", "okhttp3.", "retrofit2.", "io.reactivex.",
+    "com.airbnb.", "com.bumptech.", "com.composeunstyled.",
+    "com.appsflyer.", "com.adjust.", "io.branch.",
 )
+
+# Reverse-DNS heuristic: a VALUE whose first label is a common top-level
+# TLD (read left-to-right "com.X.Y" pattern) is almost always a Java/Kotlin
+# package, not a network domain. Real hostnames use subdomain.domain.tld
+# (left = specific, right = TLD).
+_REVERSE_DNS_FIRST_LABELS = frozenset({
+    "com", "org", "net", "io", "co", "edu", "gov", "info", "biz",
+    "me", "app", "dev", "ai", "tech", "tv", "us", "uk", "de", "fr",
+    "cn", "jp", "kr", "ru", "in", "br", "it", "es", "nl", "pl", "se",
+    "no", "fi", "dk", "ch", "at", "be", "ie", "nz", "au", "za", "ca",
+    "mx", "hk", "sg", "il",
+})
+
+# Package segment tokens that strongly suggest the value is framework code,
+# not a DNS name. Checked against every label of the value.
+_FRAMEWORK_TOKENS = frozenset({
+    "compose", "material", "material3", "androidx", "kotlinx", "kotlin",
+    "firebase", "fabric", "gms", "sdk", "appevents", "composeunstyled",
+    "reactivex", "retrofit", "okhttp", "gson", "moshi", "dagger",
+    "hilt", "jetpack", "viewmodel", "livedata", "navigation", "paging",
+    "lifecycle", "coroutines", "serialization", "recyclerview",
+    "constraintlayout", "preference", "multidex",
+})
 
 
 def _is_real_domain(value: str) -> bool:
@@ -58,13 +93,30 @@ def _is_real_domain(value: str) -> bool:
         return False
     if v.startswith(_PACKAGE_PREFIXES):
         return False
+
     parts = v.split(".")
+
+    # Heuristic 1: reverse-DNS package (starts with a well-known TLD label).
+    if len(parts) >= 3 and parts[0] in _REVERSE_DNS_FIRST_LABELS:
+        return False
+
+    # Heuristic 2: framework token anywhere in the label set.
+    if _FRAMEWORK_TOKENS.intersection(parts):
+        return False
+
+    # Heuristic 3: first label >20 chars is virtually never a real subdomain
+    # but IS a common class / function name.
+    if len(parts[0]) > 20:
+        return False
+
+    # Heuristic 4: suffix-based blocklist (extensions + common identifiers).
     suffix = parts[-1]
     if suffix in _FALSE_DOMAIN_SUFFIXES:
         return False
     if not suffix.isalpha() or len(suffix) > 24:
         return False
-    # tldextract verifies the suffix is a real public-suffix-list entry.
+
+    # Heuristic 5: tldextract validates the suffix against the Public Suffix List.
     if _TLD is not None:
         try:
             ext = _TLD(v)

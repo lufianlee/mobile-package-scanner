@@ -99,9 +99,9 @@ rules:
 
   - id: kakao_app_key
     category: kakao_key
-    description: "Kakao app key candidate (32 hex)"
-    pattern: '\b[0-9a-f]{32}\b'
-    severity: low
+    description: "Kakao native/JS/REST/Admin app key (contextual — requires 'kakao*key' lead-in, case-insensitive)"
+    pattern: '(?i)\bkakao[_\-\.]?(?:native|js|rest|admin)?[_\-\.]?(?:app[_\-\.]?)?key\b[\s:=]+["'']?[a-zA-Z0-9]{24,48}["'']?'
+    severity: medium
 
   - id: naver_client_secret
     category: naver_key
