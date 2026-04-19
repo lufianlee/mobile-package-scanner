@@ -4,12 +4,15 @@
 <section class="card">
   <h2>APK / IPA 업로드</h2>
   <form id="upload-form" enctype="multipart/form-data">
-    <input type="file" name="file" accept=".apk,.xapk,.ipa" required>
+    <input type="file" name="file"
+           accept=".apk,.xapk,.apks,.aab,.ipa,.appx,.msix,.appxbundle,.zip" required>
     <button type="submit">분석 시작</button>
   </form>
   <p class="hint">
-    파일은 SHA-256 해시로 식별됩니다. 동일 해시 재업로드 시 기존 결과를 재사용하며,
-    실패한 스캔은 재실행됩니다. 분석 파이프라인: 정규식(L1) + 엔트로피(L2) → Bedrock Claude Sonnet 후보 필터(L3).
+    지원 형식: <code>.apk</code> / <code>.xapk</code> / <code>.apks</code> / <code>.aab</code>
+    (Android), <code>.ipa</code> (iOS), <code>.appx</code> / <code>.msix</code> /
+    <code>.appxbundle</code> (Windows), <code>.zip</code> (소스 아카이브 — Android/iOS 자동 감지).<br>
+    파일은 SHA-256 해시로 식별됩니다. 분석 파이프라인: 정규식(L1) + 엔트로피(L2) → Bedrock Claude Sonnet 후보 필터(L3).
   </p>
   <div id="status" role="status" aria-live="polite"></div>
 </section>

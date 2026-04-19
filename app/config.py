@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     # Shannon entropy threshold for L2 candidate generation. Higher = stricter.
     entropy_threshold: float = 5.0
 
+    # Network-touching analyzers (off by default to keep scans hermetic).
+    applink_verify: bool = False  # fetch /.well-known/assetlinks.json
+    # Concurrent scan limit (in-process semaphore on BackgroundTasks executor).
+    max_concurrent_scans: int = 2
+    # Bedrock response cache (file-based under data/bedrock_cache/).
+    bedrock_cache_enabled: bool = True
+
     @property
     def uploads_dir(self) -> Path:
         p = self.data_dir / "uploads"

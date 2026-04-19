@@ -1,0 +1,72 @@
+# NIAP / DoD-style compliance rules (mobile app PP / MDF PP inspired).
+# Distinct severity from regular SAST: NIAP findings are typically pass/fail
+# regardless of context, so they're tagged with masvs / niap-id metadata.
+- id: niap_no_root_check
+  message: "NIAP: 루팅 검사 흔적 없음"
+  type: Regex
+  pattern: 'isDeviceRooted|RootBeer|/system/xbin/su|MagiskHide|magisk'
+  severity: info
+  metadata: { masvs: RESILIENCE-1, niap: FCS_STG_EXT.1 }
+
+- id: niap_no_certificate_pinning
+  message: "NIAP: SSL Pinning 흔적 없음"
+  type: Regex
+  pattern: 'CertificatePinner|TrustKit|public-key-pinning'
+  severity: info
+  metadata: { masvs: NETWORK-4, niap: FCS_TLSC_EXT.2 }
+
+- id: niap_strong_crypto_only
+  message: "NIAP: AES/GCM 사용 권장"
+  type: Regex
+  pattern: 'AES/GCM|kCCAlgorithmAES.*kCCModeGCM'
+  severity: info
+  metadata: { masvs: CRYPTO-2, niap: FCS_COP.1 }
+
+- id: niap_audit_logging
+  message: "NIAP: 보안 이벤트 로깅 흔적 (audit trail)"
+  type: Regex
+  pattern: 'AuditLog|SecurityEvent|os_log_create'
+  severity: info
+  metadata: { niap: FAU_GEN.1 }
+
+- id: niap_session_termination
+  message: "NIAP: 세션 만료 / 자동 잠금 처리 흔적"
+  type: Regex
+  pattern: 'sessionTimeout|inactivityTimeout|setIdleTimer'
+  severity: info
+  metadata: { niap: FTA_SSL.3 }
+
+- id: niap_secure_storage_keystore
+  message: "NIAP: Android Keystore 사용 (HW-backed 권장)"
+  type: Regex
+  pattern: 'AndroidKeyStore|setIsStrongBoxBacked'
+  severity: info
+  metadata: { masvs: STORAGE-2, niap: FCS_STG_EXT.1 }
+
+- id: niap_secure_storage_keychain
+  message: "NIAP: iOS Keychain 사용 (Secure Enclave 가능)"
+  type: Regex
+  pattern: 'kSecClassKey|SecAccessControl|.privateKeyUsage'
+  severity: info
+  metadata: { masvs: STORAGE-2, niap: FCS_STG_EXT.1 }
+
+- id: niap_data_protection_complete
+  message: "NIAP: NSFileProtectionComplete 명시적 적용"
+  type: Regex
+  pattern: 'NSFileProtectionComplete'
+  severity: info
+  metadata: { niap: FDP_DAR_EXT.1 }
+
+- id: niap_self_check
+  message: "NIAP: 무결성 자체 검사 흔적"
+  type: Regex
+  pattern: 'checksum|integrityCheck|tamperCheck|repackag'
+  severity: info
+  metadata: { niap: FPT_TST_EXT.1 }
+
+- id: niap_unique_device_id_use
+  message: "NIAP: 고정 디바이스 식별자 (IMEI/MAC) 사용 — 추적 위험"
+  type: Regex
+  pattern: 'getDeviceId|getMacAddress|getImei'
+  severity: warning
+  metadata: { niap: FPT_AEX_EXT.1, masvs: PRIVACY-2 }

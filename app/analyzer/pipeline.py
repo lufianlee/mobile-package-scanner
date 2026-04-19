@@ -13,18 +13,27 @@ from app.analyzer import (
     android,
     android_cert,
     android_libs,
+    applink,
+    appx,
     code_sast,
+    dependencies,
     hardcoded_files,
     ios,
     ios_ats,
     ios_binary_sec,
     manifest_security,
     network_security,
+    perm_code_mapping,
     permissions_db,
+    provisioning_profile,
+    scoring,
     sensitive_api,
+    source_zip,
+    strings_xml,
     trackers,
     url_extractor,
 )
+from app.concurrency import scan_slot
 from app.analyzer.entropy import is_high_entropy
 from app.analyzer.regex_scanner import (
     Candidate,
@@ -49,10 +58,14 @@ MAX_BINARY_STRINGS = 50_000
 
 def detect_platform(filename: str) -> Platform:
     lower = filename.lower()
-    if lower.endswith((".apk", ".xapk", ".apks")):
+    if lower.endswith((".apk", ".xapk", ".apks", ".aab")):
         return Platform.ANDROID
     if lower.endswith(".ipa"):
         return Platform.IOS
+    if lower.endswith((".appx", ".msix", ".appxbundle")):
+        return Platform.WINDOWS
+    if lower.endswith(".zip"):
+        return Platform.SOURCE
     raise ValueError(f"Unsupported file type: {filename}")
 
 
@@ -115,7 +128,15 @@ def _regex_candidates(files: list[Path], root: Path, rules: list[Rule]) -> list[
 
 
 def run_scan(scan_id: int) -> None:
-    """Top-level background task entry point."""
+    """Top-level background task entry point.
+
+    Wrapped by scan_slot() so concurrent scans honor settings.max_concurrent_scans.
+    """
+    with scan_slot():
+        _run_scan_inner(scan_id)
+
+
+def _run_scan_inner(scan_id: int) -> None:
     with Session(engine) as s:
         scan = s.get(Scan, scan_id)
         if not scan:
@@ -131,8 +152,23 @@ def run_scan(scan_id: int) -> None:
             workdir = Path(tmp)
             if platform == Platform.ANDROID:
                 _run_android(scan_id, upload_path, workdir)
-            else:
+            elif platform == Platform.IOS:
                 _run_ios(scan_id, upload_path, workdir)
+            elif platform == Platform.WINDOWS:
+                _run_windows(scan_id, upload_path, workdir)
+            elif platform == Platform.SOURCE:
+                _run_source(scan_id, upload_path, workdir)
+            else:
+                raise RuntimeError(f"unsupported platform: {platform}")
+
+        # Compute aggregate dashboard once everything else is persisted.
+        with Session(engine) as s:
+            sc = s.get(Scan, scan_id)
+            if sc:
+                sc.risk_dashboard = scoring.aggregate(sc)
+                s.add(sc)
+                s.commit()
+
         _update(
             scan_id,
             status=ScanStatus.COMPLETED,
@@ -233,8 +269,28 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
     api_hits = sensitive_api.detect(dex_strings)
     hard_files = hardcoded_files.detect(extract_to)
     hard_files_findings = hardcoded_files.findings_from(hard_files)
-    indicators = url_extractor.extract_indicators(dex_strings)
+    # Indicators: tag DEX strings + each text file with their source label
+    indicator_input: list[tuple[str, str]] = [("dex://strings", s) for s in dex_strings]
+    for fp in files[:2000]:
+        try:
+            txt = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        try:
+            rel = str(fp.resolve().relative_to(extract_to.resolve()))
+        except ValueError:
+            rel = str(fp)
+        indicator_input.append((rel, txt))
+    indicators = url_extractor.extract_indicators(indicator_input)
     sast_result = code_sast.run_sast("android", extract_to)
+    strings_res = strings_xml.analyze(extract_to)
+    perm_code = perm_code_mapping.map(app.permissions, dex_strings)
+    deps_result = dependencies.scan(extract_to)
+    # Optional network probe (off by default). Pass primary cert SHA-256 if available.
+    cert_sha = ""
+    if cert_info.get("certificates"):
+        cert_sha = cert_info["certificates"][0].get("sha256", "") or ""
+    applink_result = applink.verify(deep_links_inv, app.package_name, cert_sha)
 
     # ---- persist L1/L2/static results ----
     _update(
@@ -261,6 +317,10 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
         hardcoded_files=hard_files,
         network_indicators=indicators,
         code_sast=sast_result,
+        strings_resources=strings_res,
+        perm_code_map=perm_code,
+        dependencies=deps_result,
+        applink_results=applink_result,
     )
 
     # ---- L3 LLM filter ----
@@ -329,8 +389,21 @@ def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
     framework_list = ios_ats.list_frameworks(bundle) if bundle else []
     hard_files = hardcoded_files.detect(extract_to)
     hard_files_findings = hardcoded_files.findings_from(hard_files)
-    indicators = url_extractor.extract_indicators(macho_strings)
+    indicator_input: list[tuple[str, str]] = [("macho://cstring", s) for s in macho_strings]
+    for fp in text_files[:2000]:
+        try:
+            txt = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        try:
+            rel = str(fp.resolve().relative_to(extract_to.resolve()))
+        except ValueError:
+            rel = str(fp)
+        indicator_input.append((rel, txt))
+    indicators = url_extractor.extract_indicators(indicator_input)
     sast_result = code_sast.run_sast("ios", extract_to)
+    deps_result = dependencies.scan(extract_to)
+    profiles = provisioning_profile.find_and_parse(bundle) if bundle else []
 
     _update(
         scan_id,
@@ -349,6 +422,8 @@ def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
         code_sast=sast_result,
         binary_security=binary_result,
         ats_analysis=ats_result,
+        dependencies=deps_result,
+        provisioning_profiles=profiles,
     )
 
     _maybe_run_llm(
@@ -361,6 +436,131 @@ def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
         permissions=app.permissions,
         pattern_hits=pattern_hits,
         candidates=all_cands,
+    )
+
+
+# =======================================================================
+# Windows AppX / MSIX pipeline (limited)
+# =======================================================================
+
+def _run_windows(scan_id: int, appx_path: Path, workdir: Path) -> None:
+    extract_to = workdir / "unpacked"
+    app, findings = appx.parse_appx(appx_path, extract_to)
+    _update(
+        scan_id,
+        app_name=app.package_name or None,
+        package_name=app.package_name or None,
+        version=app.version or None,
+    )
+    _update(
+        scan_id,
+        status=ScanStatus.SCANNING,
+        appx_info={
+            "publisher": app.publisher,
+            "architectures": app.architectures,
+            "capabilities": app.capabilities,
+            "applications": app.applications,
+            "dependencies": app.dependencies,
+        },
+        manifest_security=findings,
+    )
+
+    # No LLM stage for Windows — kept minimal. Still aggregate dashboard later.
+
+
+# =======================================================================
+# Source ZIP pipeline
+# =======================================================================
+
+def _run_source(scan_id: int, zip_path: Path, workdir: Path) -> None:
+    arc = source_zip.detect_and_extract(zip_path, workdir / "source")
+    _update(
+        scan_id,
+        app_name=Path(zip_path).stem or None,
+        source_archive={
+            "detected_platform": arc.detected_platform,
+            "markers": arc.markers,
+            "text_files_count": len(arc.text_files),
+        },
+    )
+    _update(scan_id, status=ScanStatus.SCANNING)
+
+    rules = load_rules()
+    regex_cands = _regex_candidates(arc.text_files, arc.extracted_root, rules)
+
+    # Build indicator input as (rel, text) tuples
+    indicator_input: list[tuple[str, str]] = []
+    for fp in arc.text_files[:3000]:
+        try:
+            txt = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        try:
+            rel = str(fp.resolve().relative_to(arc.extracted_root.resolve()))
+        except ValueError:
+            rel = str(fp)
+        indicator_input.append((rel, txt))
+    indicators = url_extractor.extract_indicators(indicator_input)
+
+    # SAST: pick the right rule pack (or both for mixed)
+    sast_platforms = []
+    if arc.detected_platform in ("android", "mixed"):
+        sast_platforms.append("android")
+    if arc.detected_platform in ("ios", "mixed"):
+        sast_platforms.append("ios")
+    if not sast_platforms:
+        sast_platforms = ["android", "ios"]
+    sast_findings: list[dict] = []
+    files_scanned = 0
+    rule_packs: set[str] = set()
+    sast_errors: list[str] = []
+    for plat in sast_platforms:
+        r = code_sast.run_sast(plat, arc.extracted_root)
+        sast_findings.extend(r.get("findings", []))
+        files_scanned += r.get("files_scanned", 0)
+        rule_packs.update(r.get("rule_packs", []))
+        sast_errors.extend(r.get("errors", []))
+    sast_result = {
+        "findings": sast_findings, "files_scanned": files_scanned,
+        "rule_packs": sorted(rule_packs), "errors": sast_errors,
+    }
+
+    deps_result = dependencies.scan(arc.extracted_root)
+    hard_files = hardcoded_files.detect(arc.extracted_root)
+    hard_files_findings = hardcoded_files.findings_from(hard_files)
+
+    # No DEX strings → entropy candidates only from regex value pool
+    entropy_cands = _entropy_candidates(
+        [c.value for c in regex_cands if len(c.value) >= 20], "src://strings"
+    )
+
+    _update(
+        scan_id,
+        regex_candidates=[_cand_to_dict(c) for c in regex_cands],
+        entropy_candidates=[_cand_to_dict(c) for c in entropy_cands],
+        manifest_security=hard_files_findings,
+        network_indicators=indicators,
+        code_sast=sast_result,
+        hardcoded_files=hard_files,
+        dependencies=deps_result,
+    )
+
+    pattern_hits = [
+        {"rule": c.rule_id, "category": c.category,
+         "file": c.file_path, "line": c.line_number}
+        for c in regex_cands[:80]
+    ]
+    _maybe_run_llm(
+        scan_id=scan_id,
+        platform=f"source/{arc.detected_platform}",
+        package=arc.detected_platform,
+        version="",
+        manifest_summary={"detected_platform": arc.detected_platform,
+                          "markers": arc.markers},
+        exported_components=[],
+        permissions=[],
+        pattern_hits=pattern_hits,
+        candidates=regex_cands + entropy_cands,
     )
 
 

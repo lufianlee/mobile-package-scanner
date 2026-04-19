@@ -156,8 +156,20 @@ class BedrockClient:
         """Same as invoke(), but parses the model output as JSON.
 
         Tolerates code-fence wrapping and trailing prose by extracting the
-        first balanced {...} block when raw json.loads fails.
+        first balanced {...} block when raw json.loads fails. Honors the
+        Bedrock cache when enabled.
         """
+        from app.bedrock import cache  # local import to avoid cycles
+
+        effective_max = max_tokens or settings.bedrock_max_tokens
+        cache_key = cache.make_key(
+            system, user, settings.bedrock_model_id, effective_max
+        )
+        cached = cache.get(cache_key)
+        if cached is not None:
+            log.debug("bedrock cache hit: %s", cache_key[:12])
+            return cached
+
         resp = self.invoke(system, user, max_tokens=max_tokens)
         text = (resp.text or "").strip()
         if text.startswith("```"):
@@ -165,7 +177,9 @@ class BedrockClient:
             if text.lower().startswith("json"):
                 text = text[4:].strip()
         try:
-            return json.loads(text)
+            parsed = json.loads(text)
+            cache.put(cache_key, parsed)
+            return parsed
         except json.JSONDecodeError:
             # Fallback: locate first balanced JSON object
             start = text.find("{")
@@ -173,7 +187,9 @@ class BedrockClient:
             if start != -1 and end > start:
                 snippet = text[start : end + 1]
                 try:
-                    return json.loads(snippet)
+                    parsed = json.loads(snippet)
+                    cache.put(cache_key, parsed)
+                    return parsed
                 except json.JSONDecodeError as e:
                     raise BedrockError(
                         f"Model did not return valid JSON: {e}"

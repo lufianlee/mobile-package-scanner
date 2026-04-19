@@ -32,6 +32,19 @@ def _files_for(platform: str, root: Path) -> list[str]:
     return out
 
 
+def _resolve_rule_files(platform: str) -> list[Path]:
+    """Pick all rule packs applicable to the platform: base + _extra + niap (shared)."""
+    candidates: list[Path] = []
+    if platform == "android":
+        candidates += [SAST_RULES_DIR / "android.yaml",
+                       SAST_RULES_DIR / "android_extra.yaml"]
+    elif platform == "ios":
+        candidates += [SAST_RULES_DIR / "ios.yaml",
+                       SAST_RULES_DIR / "ios_extra.yaml"]
+    candidates.append(SAST_RULES_DIR / "niap.yaml")
+    return [p for p in candidates if p.is_file()]
+
+
 def run_sast(platform: str, root: Path) -> dict[str, Any]:
     """Run libsast pattern matcher over extracted code under `root`.
 
@@ -42,14 +55,18 @@ def run_sast(platform: str, root: Path) -> dict[str, Any]:
              "files": {"path/to/file": "12,45,90"}}
           ],
           "files_scanned": int,
+          "rule_packs": [...],
           "errors": [...],
         }
     """
-    rule_file = SAST_RULES_DIR / ("android.yaml" if platform == "android" else "ios.yaml")
-    result: dict[str, Any] = {"findings": [], "files_scanned": 0, "errors": []}
+    rule_files = _resolve_rule_files(platform)
+    result: dict[str, Any] = {
+        "findings": [], "files_scanned": 0,
+        "rule_packs": [str(p.name) for p in rule_files], "errors": [],
+    }
 
-    if not rule_file.is_file():
-        result["errors"].append(f"missing rules file: {rule_file}")
+    if not rule_files:
+        result["errors"].append("no rule files found")
         return result
 
     files = _files_for(platform, root)
@@ -63,20 +80,24 @@ def run_sast(platform: str, root: Path) -> dict[str, Any]:
         result["errors"].append(f"libsast import failed: {e}")
         return result
 
-    options = {
-        "match_rules": str(rule_file),
-        "show_progress": False,
-        "alternative_path": "",
-    }
-    try:
-        scanner = Scanner(options, files)
-        raw = scanner.scan() or {}
-    except Exception as e:
-        log.warning("libsast scan failed: %s", e)
-        result["errors"].append(f"libsast scan: {e}")
-        return result
+    pattern_matches: dict[str, Any] = {}
+    for rule_file in rule_files:
+        options = {
+            "match_rules": str(rule_file),
+            "show_progress": False,
+            "alternative_path": "",
+        }
+        try:
+            scanner = Scanner(options, files)
+            raw = scanner.scan() or {}
+        except Exception as e:
+            log.warning("libsast scan failed (%s): %s", rule_file.name, e)
+            result["errors"].append(f"libsast scan {rule_file.name}: {e}")
+            continue
+        pm = (raw.get("pattern_matcher") or {}) if isinstance(raw, dict) else {}
+        for k, v in pm.items():
+            pattern_matches[k] = v
 
-    pattern_matches = (raw.get("pattern_matcher") or {}) if isinstance(raw, dict) else {}
     for rule_id, rule_data in pattern_matches.items():
         if not isinstance(rule_data, dict):
             continue

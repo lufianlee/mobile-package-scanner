@@ -86,7 +86,7 @@ def prepare_android_input(input_path: Path, workdir: Path) -> tuple[Path, list[P
     if suffix == ".apk":
         return input_path, [input_path]
 
-    if suffix not in {".xapk", ".apks"}:
+    if suffix not in {".xapk", ".apks", ".aab"}:
         # Best-effort: treat unknown as plain APK
         return input_path, [input_path]
 
@@ -111,6 +111,14 @@ def prepare_android_input(input_path: Path, workdir: Path) -> tuple[Path, list[P
         raise RuntimeError(f"Invalid {suffix} archive: {e}") from e
 
     all_apks = sorted(extract_to.rglob("*.apk"))
+    # AAB (App Bundle) doesn't contain APKs directly. Synthesize a base APK
+    # from base/manifest/AndroidManifest.xml + base/dex/*.dex + base/res/.
+    if not all_apks and suffix == ".aab":
+        base_dir = extract_to / "base"
+        if base_dir.is_dir():
+            synthetic = _synthesize_apk_from_aab(base_dir, extract_to / "base.apk")
+            if synthetic is not None:
+                all_apks = [synthetic]
     if not all_apks:
         raise RuntimeError(f"No APK files found inside {suffix} bundle")
 
@@ -194,6 +202,42 @@ def parse_apk(apk_path: Path) -> AndroidApp:
         log.warning("DEX string extraction failed: %s", e)
 
     return app
+
+
+def _synthesize_apk_from_aab(base_dir: Path, dest_apk: Path) -> Path | None:
+    """Create a flat APK zip from an AAB's `base/` module so androguard can parse it."""
+    manifest = base_dir / "manifest" / "AndroidManifest.xml"
+    if not manifest.is_file():
+        log.warning("AAB base/manifest/AndroidManifest.xml missing — cannot synthesize APK")
+        return None
+    try:
+        with zipfile.ZipFile(dest_apk, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            # Manifest at zip root
+            z.write(manifest, "AndroidManifest.xml")
+            # DEX files
+            dex_dir = base_dir / "dex"
+            if dex_dir.is_dir():
+                for dex in sorted(dex_dir.glob("*.dex")):
+                    z.write(dex, dex.name)
+            # Resources / assets — preserve relative paths under base/
+            for sub in ("res", "assets", "root"):
+                src = base_dir / sub
+                if not src.is_dir():
+                    continue
+                for f in src.rglob("*"):
+                    if not f.is_file():
+                        continue
+                    arc = str(f.relative_to(base_dir))
+                    z.write(f, arc)
+            # resources.pb in AAB → resources.arsc equivalent isn't trivial;
+            # we ship resources.pb as-is (best-effort).
+            res_pb = base_dir / "resources.pb"
+            if res_pb.is_file():
+                z.write(res_pb, "resources.pb")
+    except (OSError, zipfile.BadZipFile) as e:
+        log.warning("AAB → APK synthesis failed: %s", e)
+        return None
+    return dest_apk
 
 
 def _safe_target(extract_dir: Path, member_name: str) -> Path | None:

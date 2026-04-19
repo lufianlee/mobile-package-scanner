@@ -14,7 +14,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, select
@@ -23,6 +23,7 @@ from app.analyzer.pipeline import detect_platform, run_scan
 from app.config import settings
 from app.db import engine, init_db
 from app.models import Scan, ScanStatus
+from app.output import csv_export, markdown_export, pdf_export, sarif
 
 logging.basicConfig(
     level=logging.INFO,
@@ -183,6 +184,76 @@ def scan_status(scan_id: int):
         }
 
 
+@app.get("/scan/{scan_id}/export.md", response_class=PlainTextResponse)
+def export_markdown(scan_id: int):
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+        body = markdown_export.render(scan)
+    return PlainTextResponse(
+        body,
+        headers={"Content-Disposition": f"attachment; filename=apka-scan-{scan_id}.md"},
+        media_type="text/markdown; charset=utf-8",
+    )
+
+
+@app.get("/scan/{scan_id}/export.sarif")
+def export_sarif(scan_id: int):
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+        return sarif.render(scan)
+
+
+@app.get("/scan/{scan_id}/export.csv", response_class=PlainTextResponse)
+def export_csv(scan_id: int):
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+        body = csv_export.render(scan)
+    return PlainTextResponse(
+        body,
+        headers={"Content-Disposition": f"attachment; filename=apka-scan-{scan_id}.csv"},
+        media_type="text/csv; charset=utf-8",
+    )
+
+
+@app.get("/scan/{scan_id}/export.pdf")
+def export_pdf(request: Request, scan_id: int):
+    if not pdf_export.is_available():
+        raise HTTPException(
+            status_code=503,
+            detail="PDF export requires `weasyprint` + system Cairo/Pango. "
+                   "Install with `pip install weasyprint` and the OS libs, "
+                   "then retry. Markdown / SARIF / CSV exports are always available.",
+        )
+    with Session(engine) as s:
+        scan = s.get(Scan, scan_id)
+        if not scan:
+            raise HTTPException(status_code=404, detail="Scan not found")
+        html = templates.TemplateResponse(
+            request, "report.html", {"scan": scan},
+        ).body.decode("utf-8")
+    try:
+        body = pdf_export.html_to_pdf(html, base_url=str(request.base_url))
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    return Response(
+        content=body,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename=apka-scan-{scan_id}.pdf"
+        },
+    )
+
+
 @app.get("/healthz")
 def healthz():
-    return {"status": "ok", "app": settings.app_name}
+    return {
+        "status": "ok",
+        "app": settings.app_name,
+        "pdf_available": pdf_export.is_available(),
+    }

@@ -20,6 +20,69 @@ def _new(severity: str, rule: str, title: str, description: str,
     }
 
 
+def _inspect_binary(b: Any, errors: list[str]) -> dict[str, Any]:
+    """Inspect a single Mach-O slice and return {"arch": ..., "flags": {...}}."""
+    flags: dict[str, Any] = {}
+    arch = "?"
+    try:
+        cpu = getattr(b.header, "cpu_type", None)
+        arch = str(cpu).rsplit(".", 1)[-1] if cpu is not None else "?"
+    except Exception:
+        pass
+
+    # Mach-O header flags
+    try:
+        header = b.header
+        flag_value = int(header.flags) if hasattr(header, "flags") else 0
+        flags["pie"] = bool(flag_value & 0x00200000)         # MH_PIE
+        flags["no_heap_exec"] = bool(flag_value & 0x01000000) # MH_NO_HEAP_EXECUTION
+        flags["allow_stack_exec"] = bool(flag_value & 0x00020000)  # MH_ALLOW_STACK_EXECUTION
+    except Exception as e:
+        errors.append(f"[{arch}] header flags: {e}")
+
+    sym_names: set[str] = set()
+    try:
+        sym_names = {s.name for s in b.symbols}
+    except Exception as e:
+        errors.append(f"[{arch}] symbols: {e}")
+
+    flags["stack_canary"] = bool(
+        sym_names & {"___stack_chk_guard", "___stack_chk_fail", "_stack_chk_guard"}
+    ) if sym_names else None
+    flags["arc"] = bool(
+        sym_names & {"_objc_release", "_objc_retain", "_objc_autorelease",
+                     "_objc_storeStrong"}
+    ) if sym_names else None
+
+    # Encryption — LC_ENCRYPTION_INFO[_64] with cryptid != 0
+    try:
+        encrypted = False
+        for cmd in b.commands:
+            if "ENCRYPTION_INFO" in str(getattr(cmd, "command", "")):
+                if getattr(cmd, "crypt_id", 0):
+                    encrypted = True
+                    break
+        flags["encrypted"] = encrypted
+    except Exception as e:
+        errors.append(f"[{arch}] encryption: {e}")
+        flags["encrypted"] = None
+
+    # RPATH
+    try:
+        rpaths: list[str] = []
+        for cmd in b.commands:
+            if "RPATH" in str(getattr(cmd, "command", "")):
+                p = getattr(cmd, "path", None)
+                if p:
+                    rpaths.append(str(p))
+        flags["rpaths"] = rpaths
+    except Exception as e:
+        errors.append(f"[{arch}] rpath: {e}")
+        flags["rpaths"] = []
+
+    return {"arch": arch, "flags": flags}
+
+
 def analyze_binary(binary_path: Path) -> dict[str, Any]:
     """Inspect a Mach-O binary. Returns {"flags": {...}, "findings": [...]}."""
     result: dict[str, Any] = {"flags": {}, "findings": [], "errors": []}
@@ -47,73 +110,35 @@ def analyze_binary(binary_path: Path) -> dict[str, Any]:
         result["errors"].append("no architectures in fat binary")
         return result
 
-    # Use the first arch — flags are typically consistent across arches.
-    b = binaries[0]
+    # Inspect every architecture in the FAT binary, report per-arch flags + the
+    # weakest finding wins (any arch missing PIE = report missing PIE).
+    per_arch: list[dict[str, Any]] = []
+    for b in binaries:
+        per_arch.append(_inspect_binary(b, result["errors"]))
+    result["per_arch"] = per_arch
+
+    # Aggregate to top-level flags using the safest interpretation:
+    # - bool flags: True only if ALL arches have it true (so any False arch surfaces)
+    # - rpaths: union across arches
     flags: dict[str, Any] = {}
-
-    # PIE
-    try:
-        header = b.header
-        flag_value = int(header.flags) if hasattr(header, "flags") else 0
-        # MH_PIE = 0x00200000
-        flags["pie"] = bool(flag_value & 0x00200000)
-        # MH_NO_HEAP_EXECUTION = 0x01000000 — most modern binaries set this
-        flags["no_heap_exec"] = bool(flag_value & 0x01000000)
-        # MH_ALLOW_STACK_EXECUTION = 0x00020000 (BAD if set)
-        flags["allow_stack_exec"] = bool(flag_value & 0x00020000)
-    except Exception as e:
-        result["errors"].append(f"header flags: {e}")
-
-    # Stack canary — look for symbol __stack_chk_guard / __stack_chk_fail
-    try:
-        sym_names = {s.name for s in b.symbols}
-        flags["stack_canary"] = (
-            "___stack_chk_guard" in sym_names
-            or "___stack_chk_fail" in sym_names
-            or "_stack_chk_guard" in sym_names
-        )
-    except Exception as e:
-        result["errors"].append(f"symbols: {e}")
-        flags["stack_canary"] = None
-
-    # ARC — look for objc_release / objc_retain
-    try:
-        sym_names = sym_names if 'sym_names' in locals() else {s.name for s in b.symbols}
-        flags["arc"] = any(
-            n in sym_names
-            for n in ("_objc_release", "_objc_retain", "_objc_autorelease",
-                      "_objc_storeStrong")
-        )
-    except Exception as e:
-        result["errors"].append(f"arc check: {e}")
-        flags["arc"] = None
-
-    # Encryption — LC_ENCRYPTION_INFO / LC_ENCRYPTION_INFO_64 with cryptid != 0
-    try:
-        encrypted = False
-        for cmd in b.commands:
-            if "ENCRYPTION_INFO" in str(getattr(cmd, "command", "")):
-                cryptid = getattr(cmd, "crypt_id", 0)
-                if cryptid:
-                    encrypted = True
-                    break
-        flags["encrypted"] = encrypted
-    except Exception as e:
-        result["errors"].append(f"encryption: {e}")
-        flags["encrypted"] = None
-
-    # RPATH presence (can broaden dylib search path)
-    try:
-        rpaths: list[str] = []
-        for cmd in b.commands:
-            if "RPATH" in str(getattr(cmd, "command", "")):
-                p = getattr(cmd, "path", None)
-                if p:
-                    rpaths.append(str(p))
-        flags["rpaths"] = rpaths
-    except Exception as e:
-        result["errors"].append(f"rpath: {e}")
-        flags["rpaths"] = []
+    bool_keys = ("pie", "no_heap_exec", "stack_canary", "arc", "encrypted")
+    for k in bool_keys:
+        vals = [a["flags"].get(k) for a in per_arch if "flags" in a]
+        if all(v is True for v in vals) and vals:
+            flags[k] = True
+        elif any(v is False for v in vals):
+            flags[k] = False
+        else:
+            flags[k] = None
+    flags["allow_stack_exec"] = any(
+        a["flags"].get("allow_stack_exec") for a in per_arch if "flags" in a
+    )
+    rpaths: list[str] = []
+    for a in per_arch:
+        rpaths.extend(a.get("flags", {}).get("rpaths", []) or [])
+    flags["rpaths"] = sorted(set(rpaths))
+    flags["arches"] = [a.get("arch", "?") for a in per_arch]
+    b = binaries[0]  # for legacy code path below; no longer used for flags
 
     result["flags"] = flags
 

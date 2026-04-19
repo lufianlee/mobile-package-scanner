@@ -1,0 +1,114 @@
+# Additional iOS SAST patterns (loaded alongside ios.yaml).
+- id: ios_uikeyboard_secure_off
+  message: "UITextField isSecureTextEntry=false on password-like field"
+  type: Regex
+  pattern: 'isSecureTextEntry\s*=\s*false'
+  severity: warning
+  metadata: { cwe: CWE-200 }
+
+- id: ios_pasteboard_general
+  message: "UIPasteboard.general 접근 — 클립보드 모니터링 가능"
+  type: Regex
+  pattern: 'UIPasteboard\.general'
+  severity: info
+  metadata: { cwe: CWE-200 }
+
+- id: ios_url_session_no_pinning
+  message: "URLSession 사용하지만 SSL pinning 코드 미발견 가능"
+  type: Regex
+  pattern: 'URLSession\.shared\.dataTask'
+  severity: info
+  metadata: { cwe: CWE-295 }
+
+- id: ios_alamofire_disable_pinning
+  message: "Alamofire ServerTrustManager evaluators 비활성"
+  type: Regex
+  pattern: 'DisabledTrustEvaluator|ServerTrustManager\(.*allHostsMustBeEvaluated:\s*false'
+  severity: high
+  metadata: { cwe: CWE-295 }
+
+- id: ios_swiftui_webview_unsafe
+  message: "WKWebView loadHTMLString with user-controlled HTML"
+  type: Regex
+  pattern: 'loadHTMLString\s*\('
+  severity: info
+  metadata: { cwe: CWE-79 }
+
+- id: ios_print_object
+  message: "print() / dump() / debugPrint() — 디버그 로그 누출"
+  type: Regex
+  pattern: '\b(?:print|dump|debugPrint)\s*\('
+  severity: info
+  metadata: { cwe: CWE-532 }
+
+- id: ios_realm_no_encryption
+  message: "Realm 사용 시 encryptionKey 미지정 가능"
+  type: Regex
+  pattern: 'Realm\.Configuration\('
+  severity: info
+  metadata: { cwe: CWE-311 }
+
+- id: ios_coredata_no_encryption
+  message: "CoreData store에 NSPersistentStoreFileProtectionKey 미설정 가능"
+  type: Regex
+  pattern: 'NSPersistentStoreCoordinator|NSPersistentContainer'
+  severity: info
+  metadata: { cwe: CWE-311 }
+
+- id: ios_keychain_no_thisdevice
+  message: "Keychain item이 ThisDeviceOnly 미적용 가능 (iCloud Keychain 동기화)"
+  type: Regex
+  pattern: 'kSecAttrAccessibleWhenUnlocked\b(?!ThisDeviceOnly)'
+  severity: warning
+  metadata: { cwe: CWE-922 }
+
+- id: ios_jailbreak_check_simple
+  message: "Jailbreak 단순 파일 존재 검사 (우회 쉬움)"
+  type: Regex
+  pattern: 'fileExists\(atPath:\s*"/Applications/Cydia\.app"'
+  severity: info
+  metadata: { cwe: CWE-1244 }
+
+- id: ios_method_swizzling
+  message: "method_exchangeImplementations / Method swizzling"
+  type: Regex
+  pattern: 'method_exchangeImplementations|class_addMethod'
+  severity: info
+  metadata: { cwe: CWE-913 }
+
+- id: ios_uiwebview_javascript
+  message: "UIWebView stringByEvaluatingJavaScriptFromString"
+  type: Regex
+  pattern: 'stringByEvaluatingJavaScriptFromString'
+  severity: warning
+  metadata: { cwe: CWE-95 }
+
+- id: ios_secrandomcopybytes_missing
+  message: "SecRandomCopyBytes 결과 코드 미체크"
+  type: Regex
+  pattern: 'SecRandomCopyBytes\s*\([^)]*\)\s*[^=!]'
+  severity: info
+  metadata: { cwe: CWE-252 }
+
+- id: ios_url_open_universal_link
+  message: "openURL(universal link) without canOpenURL check"
+  type: Regex
+  pattern: 'UIApplication\.shared\.open\s*\(\s*URL\(string:'
+  severity: info
+  metadata: {}
+
+- id: ios_xpc_no_codesign_check
+  message: "XPC connection without exportedInterface code-sign verification"
+  type: RegexAnd
+  pattern:
+    - 'NSXPCConnection'
+    - 'auditToken|setCodeSigningRequirement'
+  severity: info
+  metadata: { cwe: CWE-345 }
+
+- id: ios_tls_min_version_low
+  message: "TLSv1.0 / TLSv1.1 명시적 설정"
+  type: Regex
+  pattern: 'tls_protocol_version_t\.TLSv1(?:_0|_1)|kTLSProtocol1\b'
+  severity: high
+  metadata: { cwe: CWE-326 }

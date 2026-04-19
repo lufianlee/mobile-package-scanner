@@ -15,7 +15,7 @@ that pattern matching alone misses.
 
 ## Static analysis coverage
 
-### Android (`.apk`, `.xapk`, `.apks`)
+### Android (`.apk`, `.xapk`, `.apks`, `.aab`)
 
 | Area | What we check | Module |
 |---|---|---|
@@ -205,6 +205,9 @@ All settings are read from environment variables with the `APKA_` prefix
 | `APKA_BEDROCK_CLASSIFIER_BATCH_SIZE` | `25` | Candidates per LLM call |
 | `APKA_BEDROCK_MAX_CANDIDATES_FOR_LLM` | `400` | Total candidates ever sent (regex first) |
 | `APKA_ENTROPY_THRESHOLD` | `5.0` | Shannon entropy cutoff for L2 |
+| `APKA_BEDROCK_CACHE_ENABLED` | `true` | SHA-256 file cache for LLM responses |
+| `APKA_MAX_CONCURRENT_SCANS` | `2` | In-process concurrent-scan semaphore |
+| `APKA_APPLINK_VERIFY` | `false` | Fetch `/.well-known/assetlinks.json` (network) |
 
 ### AWS credentials
 
@@ -229,7 +232,11 @@ and surfaced in `llm_metadata.auth` in the report.
 | `GET` | `/scan/{id}` | HTML report |
 | `GET` | `/api/scan/{id}` | Full JSON report (all analyzer outputs) |
 | `GET` | `/api/scan/{id}/status` | Lightweight status poll |
-| `GET` | `/healthz` | Liveness probe |
+| `GET` | `/scan/{id}/export.md` | Markdown report download |
+| `GET` | `/scan/{id}/export.sarif` | SARIF v2.1.0 JSON |
+| `GET` | `/scan/{id}/export.csv` | One-row-per-finding CSV |
+| `GET` | `/scan/{id}/export.pdf` | PDF (requires `weasyprint`) |
+| `GET` | `/healthz` | Liveness probe (also reports `pdf_available`) |
 
 ```sh
 curl -F "file=@/path/to/app.apk" http://127.0.0.1:8000/upload
@@ -257,29 +264,44 @@ curl http://127.0.0.1:8000/api/scan/1 | jq .
 
 ---
 
-## Roadmap (Phase 2+)
+## Phase 3 additions
 
-Static-analysis features still missing relative to MobSF:
+The following items were closed in Phase 3:
 
-- [ ] **Source ZIP analysis** — parse Gradle dependencies, scan Java/Kotlin/Swift/ObjC source archives directly
-- [ ] **Embedded provisioning profile parsing** (iOS) — extract entitlements, certificates, distribution type from `embedded.mobileprovision`
-- [ ] **Full MASVS / OWASP Mobile Top 10 mapping** with risk-score aggregation
-- [ ] **NIAP / DoD compliance rule pack** (separate YAML rule directory)
-- [ ] **PDF export** via `weasyprint` or `wkhtmltopdf`
-- [ ] **SARIF output** for CI / GitHub code scanning integration
-- [ ] **Auto-updating tracker DB** sync from Exodus reports
-- [ ] **REST API token auth** (currently open; intended for trusted local use)
-- [ ] **AppX (Windows)** support
-- [ ] **App-link verification** (`/.well-known/assetlinks.json` HTTP probe)
-- [ ] **AAB (bundletool)** input alongside `.xapk`/`.apks`
-- [ ] **Larger built-in tracker DB** (current ~38 → Exodus-scale ~400)
-- [ ] **Multi-arch Mach-O analysis** (we currently inspect first slice; iterate all FAT slices)
+- [x] **Source ZIP analysis** — `analyzer/source_zip.py`; auto-detects Android / iOS / mixed via marker files; runs SAST + dep parsing + indicator extraction
+- [x] **AAB (bundletool) input** — synthesises a base APK from `base/manifest` + `base/dex` so androguard can parse it
+- [x] **AppX / MSIX (Windows)** — `analyzer/appx.py`; identity, capabilities (with risky-cap flagging), dependencies, applications
+- [x] **iOS embedded.mobileprovision** — `analyzer/provisioning_profile.py`; UUID, team, validity, devices, entitlements, distribution type heuristic
+- [x] **iOS multi-arch Mach-O** — every FAT slice inspected; aggregated flags reported
+- [x] **strings.xml structured analysis** — parses every `res/values*/strings.xml`; flags suspicious key names
+- [x] **Permission ↔ code mapping** — built-in DB; reports declared-but-unused (over-privileged) and used-but-undeclared (runtime-risk) sets
+- [x] **Gradle / Podfile / Cartfile / Package.swift dependency parsing** — `analyzer/dependencies.py`
+- [x] **App-link (assetlinks.json) HTTP verification** — opt-in via `APKA_APPLINK_VERIFY=true` (off by default to keep scans hermetic)
+- [x] **Hardcoded URL/email/IP/domain → source-file mapping** — every indicator carries its source labels
+- [x] **MASVS / OWASP Mobile Top 10 risk dashboard** — aggregated severity + composite score (0-100) on every report
+- [x] **NIAP / DoD compliance rule pack** — `signatures/sast/niap.yaml`
+- [x] **SAST rule pack expansion** — Android 26 → 50, iOS 16 → 32, plus 10 NIAP rules
+- [x] **Larger tracker DB** — JSON-backed, ~100 trackers across ad / analytics / attribution / crash / performance / push / engagement / payment / mapping / social
+- [x] **Bedrock response cache** — SHA-256-keyed file cache under `data/bedrock_cache/`; configurable via `APKA_BEDROCK_CACHE_ENABLED`
+- [x] **Concurrent-scan semaphore** — `APKA_MAX_CONCURRENT_SCANS` (default 2) caps in-flight heavy scans
+- [x] **Markdown export** — `GET /scan/{id}/export.md`
+- [x] **SARIF v2.1.0 export** — `GET /scan/{id}/export.sarif` (CI / GitHub code-scanning compatible)
+- [x] **CSV export** — `GET /scan/{id}/export.csv` (one row per finding)
+- [x] **PDF export** — `GET /scan/{id}/export.pdf` via `weasyprint` (graceful 503 if not installed; print CSS also lets the browser save as PDF)
 
-Out of scope for this project (separate tooling):
+### Still deferred
 
-- Dynamic instrumentation (Frida), emulator/device control, network proxying
+Out of scope for this project (separate tooling, kept out by design):
+
+- Dynamic instrumentation (Frida), emulator / device control, network proxying
 - Malware signature lookup (VT, Quark, Abuse)
-- Domain reputation / threat intel enrichment
+- Domain reputation / threat-intel enrichment
+
+Operations / authentication features (intended to be added at deployment time):
+
+- REST API token authentication (currently open; trusted local-use only)
+- User / session authentication (no SSO)
+- Scan-management UI (delete, manual re-run buttons)
 
 ---
 

@@ -11,6 +11,8 @@ from sqlmodel import Field, SQLModel
 class Platform(str, Enum):
     ANDROID = "android"
     IOS = "ios"
+    WINDOWS = "windows"
+    SOURCE = "source"
 
 
 class ScanStatus(str, Enum):
@@ -54,6 +56,16 @@ class Scan(SQLModel, table=True):
     code_sast: dict = Field(default_factory=dict, sa_column=Column(JSON))
     binary_security: dict = Field(default_factory=dict, sa_column=Column(JSON))
     ats_analysis: dict = Field(default_factory=dict, sa_column=Column(JSON))
+
+    # Phase 3 additions
+    strings_resources: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    perm_code_map: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    dependencies: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    applink_results: list = Field(default_factory=list, sa_column=Column(JSON))
+    provisioning_profiles: list = Field(default_factory=list, sa_column=Column(JSON))
+    appx_info: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    source_archive: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    risk_dashboard: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
     # Secrets / LLM stage
     regex_candidates: list = Field(default_factory=list, sa_column=Column(JSON))

@@ -223,3 +223,21 @@ ul.cols-2 {
 .perm-normal { background: #dbeafe; color: #1e40af; padding: 0.1rem 0.5rem; border-radius: 4px; }
 .perm-custom { background: #fef3c7; color: #92400e; padding: 0.1rem 0.5rem; border-radius: 4px; }
 .perm-unknown { background: #f3f4f6; color: #4b5563; padding: 0.1rem 0.5rem; border-radius: 4px; }
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+.dash-grid h4 { margin: 0 0 0.5rem; font-size: 0.95rem; color: #374151; }
+.dash-grid ul { list-style: none; padding: 0; margin: 0; }
+.dash-grid li { padding: 0.2rem 0; }
+
+@media print {
+  header, footer, button, .btn-link { display: none !important; }
+  .card { break-inside: avoid; box-shadow: none; border: 1px solid #e5e7eb; }
+  details { display: block; }
+  details summary { display: none; }
+  details[open] > *, details > * { display: revert !important; }
+}

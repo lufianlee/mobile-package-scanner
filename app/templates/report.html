@@ -24,6 +24,42 @@
   {% if scan.error %}<p class="error"><strong>오류:</strong> {{ scan.error }}</p>{% endif %}
 </section>
 
+{# -------- Export buttons -------- #}
+<section class="card">
+  <strong>리포트 내보내기:</strong>
+  <a class="btn-link" href="/scan/{{ scan.id }}/export.md">Markdown</a> ·
+  <a class="btn-link" href="/scan/{{ scan.id }}/export.sarif">SARIF</a> ·
+  <a class="btn-link" href="/scan/{{ scan.id }}/export.csv">CSV</a> ·
+  <a class="btn-link" href="/scan/{{ scan.id }}/export.pdf">PDF</a> ·
+  <a class="btn-link" href="/api/scan/{{ scan.id }}">JSON</a>
+</section>
+
+{# -------- Risk dashboard -------- #}
+{% if scan.risk_dashboard %}
+{% set rd = scan.risk_dashboard %}
+<section class="card">
+  <h3>위험 대시보드</h3>
+  <p><strong>종합 점수: {{ rd.composite_score }}/100</strong> (낮을수록 위험) ·
+     발견 {{ rd.finding_count }}건</p>
+  <div class="dash-grid">
+    <div>
+      <h4>심각도</h4>
+      <ul>{% for k, v in rd.severity_counts.items() %}{% if v %}<li><span class="sev-tag sev-{{ k }}">{{ k }}</span> {{ v }}</li>{% endif %}{% endfor %}</ul>
+    </div>
+    <div>
+      <h4>OWASP Mobile Top 10</h4>
+      <ul>{% for k, v in rd.owasp_mobile.items() %}{% if v %}<li><strong>{{ k }}</strong>: {{ v }}</li>{% endif %}{% endfor %}</ul>
+    </div>
+    {% if rd.masvs %}
+    <div>
+      <h4>MASVS</h4>
+      <ul>{% for k, v in rd.masvs.items() %}<li><strong>{{ k }}</strong>: {{ v }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
 {# -------- LLM executive summary -------- #}
 {% if scan.llm_summary %}
 <section class="card">
@@ -334,6 +370,132 @@
       <p>{{ f.description }}</p>
     </article>
   {% endfor %}
+</section>
+{% endif %}
+
+{# -------- Permission ↔ Code mapping -------- #}
+{% if scan.perm_code_map and (scan.perm_code_map.declared_unused or scan.perm_code_map.used_undeclared) %}
+<section class="card">
+  <h3>권한 ↔ 코드 사용처 매핑</h3>
+  <p class="hint">선언된 권한 {{ scan.perm_code_map.declared_count }}개 중:
+     매핑됨 {{ scan.perm_code_map.mapped_used|length }} ·
+     선언만 됨(미사용 의심) {{ scan.perm_code_map.declared_unused|length }} ·
+     사용됐지만 미선언 {{ scan.perm_code_map.used_undeclared|length }}</p>
+  {% if scan.perm_code_map.declared_unused %}
+  <h4>선언만 됐고 코드에서 사용 흔적 없음 (over-privileging 의심)</h4>
+  <ul>{% for p in scan.perm_code_map.declared_unused %}<li class="mono">{{ p }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if scan.perm_code_map.used_undeclared %}
+  <h4>사용됐지만 매니페스트 미선언 (런타임 SecurityException 위험)</h4>
+  <ul>{% for u in scan.perm_code_map.used_undeclared %}<li class="mono">{{ u.permission }} — {{ u.evidence|join(', ') }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+
+{# -------- Dependencies -------- #}
+{% if scan.dependencies and (scan.dependencies.gradle or scan.dependencies.podfile or scan.dependencies.cartfile or scan.dependencies.spm) %}
+<section class="card">
+  <h3>의존성 / SBOM</h3>
+  {% if scan.dependencies.gradle %}<details><summary>Gradle ({{ scan.dependencies.gradle|length }})</summary>
+    <ul>{% for d in scan.dependencies.gradle %}<li class="mono">{{ d.group }}:{{ d.artifact }}:{{ d.version }}</li>{% endfor %}</ul>
+  </details>{% endif %}
+  {% if scan.dependencies.podfile %}<details><summary>Podfile ({{ scan.dependencies.podfile|length }})</summary>
+    <ul>{% for d in scan.dependencies.podfile %}<li class="mono">{{ d.name }} {{ d.version }}</li>{% endfor %}</ul>
+  </details>{% endif %}
+  {% if scan.dependencies.cartfile %}<details><summary>Cartfile ({{ scan.dependencies.cartfile|length }})</summary>
+    <ul>{% for d in scan.dependencies.cartfile %}<li class="mono">{{ d.name }} {{ d.version }}</li>{% endfor %}</ul>
+  </details>{% endif %}
+  {% if scan.dependencies.spm %}<details><summary>Swift PM ({{ scan.dependencies.spm|length }})</summary>
+    <ul>{% for d in scan.dependencies.spm %}<li class="mono">{{ d.url }} {{ d.version }}</li>{% endfor %}</ul>
+  </details>{% endif %}
+</section>
+{% endif %}
+
+{# -------- App-link verification -------- #}
+{% if scan.applink_results %}
+<section class="card">
+  <h3>App-link (assetlinks.json) 검증</h3>
+  <table>
+    <thead><tr><th>호스트</th><th>HTTP</th><th>패키지 매칭</th><th>지문 매칭</th><th>상태</th></tr></thead>
+    <tbody>
+    {% for a in scan.applink_results %}
+      <tr>
+        <td class="mono">{{ a.host }}</td>
+        <td>{{ a.http_status }}</td>
+        <td>{{ '✓' if a.package_present else '' }}</td>
+        <td>{{ '✓' if a.fingerprint_match else '' }}</td>
+        <td><span class="sev-tag sev-{{ a.severity }}">{{ a.title }}</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{# -------- Strings resources -------- #}
+{% if scan.strings_resources and scan.strings_resources.suspicious_keys %}
+<section class="card">
+  <h3>strings.xml 의심 키 ({{ scan.strings_resources.suspicious_keys|length }})</h3>
+  <p class="hint">총 {{ scan.strings_resources.total_strings }}개 문자열 리소스 중 키 이름이 secret/PII 형태인 항목.</p>
+  <table>
+    <thead><tr><th>파일</th><th>key</th><th>value</th></tr></thead>
+    <tbody>
+    {% for r in scan.strings_resources.suspicious_keys %}
+      <tr><td class="mono">{{ r.file }}</td><td class="mono">{{ r.key }}</td><td class="mono raw-value">{{ r.value }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{# -------- iOS provisioning profiles -------- #}
+{% if scan.provisioning_profiles %}
+<section class="card">
+  <h3>iOS Provisioning Profile</h3>
+  {% for p in scan.provisioning_profiles %}
+  <article class="finding severity-info">
+    <h4>{{ p.name }} ({{ p.distribution_type }})</h4>
+    <dl class="meta">
+      <dt>UUID</dt><dd class="mono">{{ p.uuid }}</dd>
+      <dt>Team</dt><dd>{{ p.team_name }} ({{ p.team_id }})</dd>
+      <dt>Bundle</dt><dd class="mono">{{ p.bundle_id }}</dd>
+      <dt>유효</dt><dd>{{ p.creation_date }} → {{ p.expiration_date }}</dd>
+      <dt>Devices</dt><dd>{{ p.provisioned_devices_count }} (all={{ p.provisions_all_devices }})</dd>
+    </dl>
+    <details><summary>Entitlements ({{ p.entitlements|length }})</summary>
+      <pre class="mono">{{ p.entitlements | tojson(indent=2) }}</pre>
+    </details>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+
+{# -------- AppX info -------- #}
+{% if scan.appx_info and scan.appx_info.capabilities %}
+<section class="card">
+  <h3>AppX / MSIX</h3>
+  <dl class="meta">
+    <dt>Publisher</dt><dd class="mono">{{ scan.appx_info.publisher }}</dd>
+    <dt>Architectures</dt><dd>{{ scan.appx_info.architectures|join(', ') }}</dd>
+  </dl>
+  <h4>Capabilities ({{ scan.appx_info.capabilities|length }})</h4>
+  <ul>{% for c in scan.appx_info.capabilities %}<li class="mono">{{ c }}</li>{% endfor %}</ul>
+  {% if scan.appx_info.dependencies %}
+  <h4>Dependencies</h4>
+  <ul>{% for d in scan.appx_info.dependencies %}<li class="mono">{{ d.name }} ≥ {{ d.min_version }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+
+{# -------- Source archive info -------- #}
+{% if scan.source_archive and scan.source_archive.detected_platform %}
+<section class="card">
+  <h3>소스 아카이브</h3>
+  <dl class="meta">
+    <dt>감지된 플랫폼</dt><dd>{{ scan.source_archive.detected_platform }}</dd>
+    <dt>마커 파일</dt><dd>{{ scan.source_archive.markers|join(', ') }}</dd>
+    <dt>텍스트 파일 수</dt><dd>{{ scan.source_archive.text_files_count }}</dd>
+  </dl>
 </section>
 {% endif %}
 

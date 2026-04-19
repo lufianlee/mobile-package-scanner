@@ -21,7 +21,8 @@ def test_detect_platform_rejects_unknown():
         detect_platform("malware.exe")
 
 
-def test_cand_to_dict_strips_raw_value_and_context():
+def test_cand_to_dict_keeps_value_strips_context():
+    """Per analyst request, raw value is preserved in DB; only context dropped."""
     c = Candidate(
         rule_id="aws_access_key",
         category="aws_key",
@@ -34,7 +35,7 @@ def test_cand_to_dict_strips_raw_value_and_context():
         context="const key = '...';",
     )
     d = _cand_to_dict(c)
-    assert "value" not in d
+    assert d["value"] == "AKIAIOSFODNN7EXAMPLE"
     assert "context" not in d
     assert d["masked_value"] == "AKIA**************LE"
     assert d["file_path"] == "src/config.js"

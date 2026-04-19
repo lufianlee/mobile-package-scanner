@@ -1,0 +1,176 @@
+# Additional Android SAST patterns (loaded alongside android.yaml).
+- id: android_sql_concat
+  message: "SQL string concatenation — possible SQL injection"
+  type: Regex
+  pattern: 'rawQuery\s*\(\s*"[^"]*"\s*\+|execSQL\s*\(\s*"[^"]*"\s*\+'
+  severity: high
+  metadata: { cwe: CWE-89, owasp-mobile: M7 }
+
+- id: android_sqlcipher
+  message: "SQLite without SQLCipher — local DB unencrypted"
+  type: Regex
+  pattern: '\bSQLiteOpenHelper\b'
+  severity: info
+  metadata: { cwe: CWE-311 }
+
+- id: android_intent_uri_external
+  message: "Intent constructed from external URI — possible intent redirection"
+  type: Regex
+  pattern: 'Intent\.parseUri\s*\('
+  severity: warning
+  metadata: { cwe: CWE-940 }
+
+- id: android_pendingintent_mutable
+  message: "PendingIntent FLAG_MUTABLE — receiver may modify the intent"
+  type: Regex
+  pattern: 'PendingIntent\.FLAG_MUTABLE'
+  severity: warning
+  metadata: { cwe: CWE-925 }
+
+- id: android_implicit_intent_pendingintent
+  message: "Implicit Intent inside PendingIntent (sensitive)"
+  type: RegexAnd
+  pattern:
+    - 'PendingIntent\.get(?:Activity|Service|Broadcast)'
+    - 'new\s+Intent\s*\('
+  severity: info
+  metadata: { cwe: CWE-927 }
+
+- id: android_local_socket
+  message: "LocalSocket usage — possible local IPC exposure"
+  type: Regex
+  pattern: '\bLocalSocket\b|\bLocalServerSocket\b'
+  severity: info
+  metadata: { cwe: CWE-927 }
+
+- id: android_tap_jacking
+  message: "filterTouchesWhenObscured 미설정 가능성 — overlay 공격 위험"
+  type: Regex
+  pattern: 'setFilterTouchesWhenObscured\s*\(\s*false'
+  severity: warning
+  metadata: { cwe: CWE-1021 }
+
+- id: android_screenshot_protection_off
+  message: "Screenshot 보호 (FLAG_SECURE) 미적용 / 해제"
+  type: Regex
+  pattern: 'clearFlags\s*\(\s*WindowManager\.LayoutParams\.FLAG_SECURE'
+  severity: medium
+  metadata: { cwe: CWE-200 }
+
+- id: android_keystore_no_lock
+  message: "AndroidKeyStore key without setUserAuthenticationRequired"
+  type: RegexAnd
+  pattern:
+    - 'KeyGenParameterSpec'
+    - '\.build\(\)'
+  severity: info
+  metadata: { cwe: CWE-922 }
+
+- id: android_fragment_injection
+  message: "PreferenceActivity isValidFragment 미오버라이드 — fragment injection"
+  type: Regex
+  pattern: 'extends\s+PreferenceActivity'
+  severity: warning
+  metadata: { cwe: CWE-470 }
+
+- id: android_chooser_title_external
+  message: "Intent.createChooser without explicit chooser title hint"
+  type: Regex
+  pattern: 'Intent\.createChooser\s*\([^,]+,\s*null'
+  severity: info
+  metadata: {}
+
+- id: android_filechooser_unrestricted
+  message: "ContentResolver.openInputStream(uri) — content URI 검증 필요"
+  type: Regex
+  pattern: 'getContentResolver\(\)\.openInputStream\s*\('
+  severity: info
+  metadata: { cwe: CWE-552 }
+
+- id: android_obfuscation_marker
+  message: "ProGuard / R8 비활성 흔적 (minifyEnabled false)"
+  type: Regex
+  pattern: 'minifyEnabled\s+false'
+  severity: warning
+  metadata: { cwe: CWE-489 }
+
+- id: android_default_charset
+  message: "String.getBytes() / new String(bytes) — charset 누락 (플랫폼 기본값)"
+  type: Regex
+  pattern: '\.getBytes\(\)\s*[,;)]|new\s+String\s*\(\s*\w+\s*\)'
+  severity: info
+  metadata: { cwe: CWE-176 }
+
+- id: android_temp_file_create
+  message: "File.createTempFile — 보안 권한 / 위치 확인 필요"
+  type: Regex
+  pattern: 'File\.createTempFile\s*\('
+  severity: info
+  metadata: { cwe: CWE-377 }
+
+- id: android_javamail
+  message: "JavaMail SMTP 평문 전송 가능"
+  type: Regex
+  pattern: 'mail\.smtp\.starttls\.enable.*false|mail\.smtp\.ssl\.enable.*false'
+  severity: warning
+  metadata: { cwe: CWE-319 }
+
+- id: android_root_su_exec
+  message: "Runtime.exec(\"su\") — root 권한 시도"
+  type: Regex
+  pattern: 'Runtime[^"]+exec\s*\(\s*"su"'
+  severity: high
+  metadata: { cwe: CWE-269 }
+
+- id: android_dangerous_intent_action
+  message: "ACTION_BOOT_COMPLETED / SCREEN_ON 등 시스템 브로드캐스트 사용"
+  type: Regex
+  pattern: 'android\.intent\.action\.BOOT_COMPLETED|android\.intent\.action\.SCREEN_ON'
+  severity: info
+  metadata: {}
+
+- id: android_xml_external_entity
+  message: "XML 파서가 external entity 허용 가능 (XXE)"
+  type: Regex
+  pattern: 'DocumentBuilderFactory|SAXParserFactory|XMLReader'
+  severity: info
+  metadata: { cwe: CWE-611 }
+
+- id: android_kotlin_runtime_exec
+  message: "Kotlin Runtime.getRuntime().exec — 명령 실행"
+  type: Regex
+  pattern: 'Runtime\.getRuntime\(\)\.exec\s*\('
+  severity: warning
+  metadata: { cwe: CWE-78 }
+
+- id: android_okhttp_no_pinning
+  message: "OkHttp 사용하지만 CertificatePinner 미설정 가능"
+  type: RegexAnd
+  pattern:
+    - 'OkHttpClient'
+    - 'build\(\)'
+  severity: info
+  metadata: { cwe: CWE-295 }
+
+- id: android_network_callback_unrestricted
+  message: "ConnectivityManager.requestNetwork — 무제한 NetworkRequest 사용"
+  type: Regex
+  pattern: 'ConnectivityManager\.requestNetwork\s*\('
+  severity: info
+  metadata: {}
+
+- id: android_zip_path_traversal
+  message: "ZipEntry name 검증 없이 추출 — Zip Slip 가능"
+  type: RegexAnd
+  pattern:
+    - 'ZipInputStream|ZipFile'
+    - 'getNextEntry|entries\(\)'
+  severity: warning
+  metadata: { cwe: CWE-22 }
+
+- id: android_screenshot_disable_off
+  message: "WindowManager.LayoutParams.FLAG_SECURE not set on sensitive activity"
+  type: Regex
+  pattern: '@android:style/Theme\.NoDisplay'
+  severity: info
+  metadata: {}
