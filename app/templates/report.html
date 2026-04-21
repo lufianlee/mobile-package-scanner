@@ -4,6 +4,7 @@
 
 {% set status_value = scan.status.value if scan.status.value is defined else scan.status %}
 {% set platform = scan.platform.value if scan.platform.value is defined else scan.platform %}
+{% set llm_mode_value = scan.llm_mode.value if scan.llm_mode.value is defined else scan.llm_mode %}
 
 {# -------- Header -------- #}
 <section class="card">
@@ -12,10 +13,21 @@
       <h2>{{ scan.app_name or scan.filename }}</h2>
       <p class="mono">{{ scan.package_name or '-' }} · v{{ scan.version or '-' }}</p>
     </div>
-    <span class="status status-{{ status_value }} status-lg">{{ status_value }}</span>
+    <div style="display:flex; flex-direction:column; align-items:flex-end; gap:0.45rem;">
+      <span class="status status-{{ status_value }} status-lg">{{ status_value }}</span>
+      <span class="mode-badge mode-{{ llm_mode_value }}"
+            title="LLM 스캔 모드">LLM · {{ llm_mode_value }}</span>
+    </div>
   </div>
   <dl class="meta">
     <dt>플랫폼</dt><dd>{{ platform }}</dd>
+    <dt>LLM 모드</dt><dd>
+      {% if llm_mode_value == 'full' %}
+        <b>풀 스캔</b> — 전체 후보가 LLM에 전달되었습니다.
+      {% else %}
+        <b>부분 스캔</b> — 상위 {{ 400 }}개 후보만 LLM에 전달되었습니다. 풀 스캔으로 재분석하려면 아래 버튼을 사용하세요.
+      {% endif %}
+    </dd>
     <dt>SHA-256</dt><dd class="mono">{{ scan.sha256 }}</dd>
     <dt>크기</dt><dd>{{ "%.2f"|format(scan.size_bytes / 1048576) }} MB</dd>
     <dt>생성</dt><dd>{{ scan.created_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</dd>
@@ -35,7 +47,19 @@
     <a class="btn-link" href="/scan/{{ scan.id }}/export.pdf">PDF</a>
     <a class="btn-link" href="/api/scan/{{ scan.id }}">JSON</a>
     {% if status_value in ('completed', 'failed') %}
-      <button type="button" class="ghost" id="rescan-btn" data-scan="{{ scan.id }}">재스캔</button>
+      <button type="button" class="ghost rescan-btn" data-scan="{{ scan.id }}"
+              data-mode="">재스캔</button>
+      {% if llm_mode_value == 'partial' %}
+        <button type="button" class="rescan-btn" data-scan="{{ scan.id }}"
+                data-mode="full" title="모든 후보를 LLM에 전달합니다">
+          ✦ 풀 스캔으로 재분석
+        </button>
+      {% else %}
+        <button type="button" class="ghost rescan-btn" data-scan="{{ scan.id }}"
+                data-mode="partial" title="빠른 부분 스캔으로 재분석">
+          부분 스캔으로 재분석
+        </button>
+      {% endif %}
       <span id="rescan-msg" class="hint"></span>
     {% endif %}
   </div>
@@ -43,25 +67,32 @@
 
 <script>
   (function () {
-    const btn = document.getElementById('rescan-btn');
-    if (!btn) return;
+    const buttons = document.querySelectorAll('.rescan-btn');
+    if (!buttons.length) return;
     const msg = document.getElementById('rescan-msg');
-    btn.addEventListener('click', async () => {
-      if (!confirm('현재 결과를 모두 지우고 재분석합니다. 계속하시겠습니까?')) return;
-      btn.disabled = true;
-      msg.textContent = '재스캔 시작 중...';
-      try {
-        const r = await fetch(`/scan/${btn.dataset.scan}/rescan`, { method: 'POST' });
-        if (!r.ok) {
-          const t = await r.text();
-          throw new Error(`HTTP ${r.status}: ${t}`);
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mode = btn.dataset.mode || '';
+        const prompt = mode === 'full'
+          ? '풀 스캔으로 재분석합니다. 모든 후보가 LLM에 전달되어 시간과 비용이 증가합니다. 계속할까요?'
+          : '현재 결과를 모두 지우고 재분석합니다. 계속할까요?';
+        if (!confirm(prompt)) return;
+        buttons.forEach(b => b.disabled = true);
+        msg.textContent = '재스캔 시작 중…';
+        const qs = mode ? `?llm_mode=${encodeURIComponent(mode)}` : '';
+        try {
+          const r = await fetch(`/scan/${btn.dataset.scan}/rescan${qs}`, { method: 'POST' });
+          if (!r.ok) {
+            const t = await r.text();
+            throw new Error(`HTTP ${r.status}: ${t}`);
+          }
+          msg.textContent = '재스캔 시작됨, 페이지를 새로고침합니다…';
+          setTimeout(() => location.reload(), 800);
+        } catch (e) {
+          buttons.forEach(b => b.disabled = false);
+          msg.innerHTML = `<span class="error">실패: ${e.message}</span>`;
         }
-        msg.textContent = '재스캔 시작됨, 페이지를 새로고침합니다...';
-        setTimeout(() => location.reload(), 800);
-      } catch (e) {
-        btn.disabled = false;
-        msg.innerHTML = `<span class="error">실패: ${e.message}</span>`;
-      }
+      });
     });
   })();
 </script>

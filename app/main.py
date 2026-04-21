@@ -10,6 +10,7 @@ from fastapi import (
     BackgroundTasks,
     FastAPI,
     File,
+    Form,
     HTTPException,
     Request,
     UploadFile,
@@ -22,7 +23,7 @@ from sqlmodel import Session, select
 from app.analyzer.pipeline import detect_platform, run_scan
 from app.config import settings
 from app.db import engine, init_db
-from app.models import Scan, ScanStatus
+from app.models import LLMMode, Scan, ScanStatus
 from app.output import csv_export, html_export, markdown_export, pdf_export, sarif
 
 logging.basicConfig(
@@ -70,6 +71,7 @@ def index(request: Request):
 async def upload(
     background: BackgroundTasks,
     file: UploadFile = File(...),
+    llm_mode: str = Form("partial"),
 ):
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
@@ -77,6 +79,13 @@ async def upload(
         platform = detect_platform(file.filename)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    try:
+        mode = LLMMode(llm_mode)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid llm_mode={llm_mode!r}; expected 'partial' or 'full'",
+        ) from e
 
     suffix = Path(file.filename).suffix
     tmp_path = settings.uploads_dir / f".tmp-{hashlib.sha1(file.filename.encode()).hexdigest()[:8]}{suffix}"
@@ -120,15 +129,36 @@ async def upload(
     with Session(engine) as s:
         existing = s.exec(select(Scan).where(Scan.sha256 == sha256)).first()
         if existing and existing.status != ScanStatus.FAILED:
+            # Dedup: same file re-uploaded. If the caller requested a
+            # different LLM mode than the cached scan, we honor it by
+            # triggering a rescan in the requested mode rather than silently
+            # returning stale results from the other mode.
+            if existing.llm_mode != mode:
+                return {
+                    "scan_id": existing.id,
+                    "sha256": sha256,
+                    "reused": False,
+                    "status": "mode_change_required",
+                    "detail": (
+                        f"scan #{existing.id} already ran with "
+                        f"llm_mode={existing.llm_mode.value}; re-run with "
+                        f"/scan/{existing.id}/rescan?llm_mode={mode.value} "
+                        "to switch."
+                    ),
+                    "current_llm_mode": existing.llm_mode.value,
+                    "requested_llm_mode": mode.value,
+                }
             return {
                 "scan_id": existing.id,
                 "sha256": sha256,
                 "reused": True,
                 "status": existing.status,
+                "llm_mode": existing.llm_mode.value,
             }
         if existing:
             existing.status = ScanStatus.PENDING
             existing.error = None
+            existing.llm_mode = mode
             scan = existing
         else:
             scan = Scan(
@@ -137,6 +167,7 @@ async def upload(
                 platform=platform,
                 size_bytes=size,
                 status=ScanStatus.PENDING,
+                llm_mode=mode,
             )
         s.add(scan)
         s.commit()
@@ -144,7 +175,13 @@ async def upload(
         scan_id = scan.id
 
     background.add_task(run_scan, scan_id)
-    return {"scan_id": scan_id, "sha256": sha256, "reused": False, "status": "pending"}
+    return {
+        "scan_id": scan_id,
+        "sha256": sha256,
+        "reused": False,
+        "status": "pending",
+        "llm_mode": mode.value,
+    }
 
 
 @app.get("/scan/{scan_id}", response_class=HTMLResponse)
@@ -187,8 +224,26 @@ _TERMINAL_STATUSES = {ScanStatus.COMPLETED, ScanStatus.FAILED}
 
 
 @app.post("/scan/{scan_id}/rescan")
-def rescan(scan_id: int, background: BackgroundTasks):
-    """Re-run analysis on an existing scan record using the stored upload."""
+def rescan(
+    scan_id: int,
+    background: BackgroundTasks,
+    llm_mode: str | None = None,
+):
+    """Re-run analysis on an existing scan record using the stored upload.
+
+    Query param `llm_mode=partial|full` switches the mode before rescanning;
+    omit to re-run in the scan's stored mode.
+    """
+    new_mode: LLMMode | None = None
+    if llm_mode is not None:
+        try:
+            new_mode = LLMMode(llm_mode)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid llm_mode={llm_mode!r}; expected 'partial' or 'full'",
+            ) from e
+
     with Session(engine) as s:
         scan = s.get(Scan, scan_id)
         if not scan:
@@ -210,6 +265,8 @@ def rescan(scan_id: int, background: BackgroundTasks):
         scan.status = ScanStatus.PENDING
         scan.error = None
         scan.completed_at = None
+        if new_mode is not None:
+            scan.llm_mode = new_mode
         scan.manifest_findings = {}
         scan.manifest_security = []
         scan.permissions = []
@@ -240,10 +297,19 @@ def rescan(scan_id: int, background: BackgroundTasks):
         scan.llm_metadata = {}
         s.add(scan)
         s.commit()
+        final_mode = scan.llm_mode
 
     background.add_task(run_scan, scan_id)
-    log.info("rescan triggered for scan #%s", scan_id)
-    return {"scan_id": scan_id, "status": "pending", "rescan": True}
+    log.info(
+        "rescan triggered for scan #%s (llm_mode=%s)",
+        scan_id, final_mode.value,
+    )
+    return {
+        "scan_id": scan_id,
+        "status": "pending",
+        "rescan": True,
+        "llm_mode": final_mode.value,
+    }
 
 
 @app.get("/scan/{scan_id}/export.md", response_class=PlainTextResponse)

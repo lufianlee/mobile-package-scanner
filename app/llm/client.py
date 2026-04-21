@@ -46,17 +46,27 @@ class LLMClient:
     (bedrock / openai / anthropic). Callers depend only on this class.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, budget_calls: int | None = None) -> None:
         self._backend: _Backend = _make_backend()
         self._call_count = 0
         self._input_tokens = 0
         self._output_tokens = 0
+        self._budget_calls = (
+            budget_calls
+            if budget_calls is not None
+            else settings.llm_per_scan_budget_calls
+        )
         log.info(
-            "LLMClient ready: provider=%s model=%s auth=%s",
+            "LLMClient ready: provider=%s model=%s auth=%s budget=%d",
             self._backend.provider,
             self._backend.model_id,
             self._backend.auth_mode,
+            self._budget_calls,
         )
+
+    @property
+    def budget_calls(self) -> int:
+        return self._budget_calls
 
     @property
     def provider(self) -> str:
@@ -89,10 +99,10 @@ class LLMClient:
         temperature: float | None = None,
     ) -> LLMResponse:
         """Single chat turn. Raises LLMError on failure or over-budget."""
-        if self._call_count >= settings.llm_per_scan_budget_calls:
+        if self._call_count >= self._budget_calls:
             raise LLMError(
                 f"Per-scan LLM call budget exhausted "
-                f"({settings.llm_per_scan_budget_calls})"
+                f"({self._budget_calls})"
             )
 
         effective_max = max_tokens or settings.llm_max_tokens

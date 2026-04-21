@@ -33,6 +33,24 @@
       <code>.zip</code>
     </div>
 
+    <div class="mode-select">
+      <span class="label">LLM 스캔 모드</span>
+      <div class="segmented" role="radiogroup" aria-label="LLM 스캔 모드">
+        <input type="radio" name="llm_mode" id="mode-partial" value="partial" checked>
+        <label for="mode-partial">⚡ 부분 스캔</label>
+        <input type="radio" name="llm_mode" id="mode-full" value="full">
+        <label for="mode-full" class="mode-full">✦ 풀 스캔</label>
+      </div>
+      <p class="mode-hint">
+        <span class="partial-hint">
+          상위 400개 후보만 LLM에 전달 · 최대 30 call · 빠르고 비용 예측 가능 (기본값)
+        </span>
+        <span class="full-hint">
+          모든 후보를 LLM에 전달 · 호출 한도 자동 상향 · 시간·비용 증가, 더 많은 finding 가능
+        </span>
+      </p>
+    </div>
+
     <div class="form-actions">
       <button type="submit" id="submit-btn">분석 시작 →</button>
       <div id="status" role="status" aria-live="polite"></div>
@@ -47,18 +65,20 @@
     <thead>
       <tr>
         <th>ID</th><th>파일</th><th>플랫폼</th><th>패키지</th>
-        <th>상태</th><th>생성</th><th></th>
+        <th>상태</th><th>LLM</th><th>생성</th><th></th>
       </tr>
     </thead>
     <tbody>
     {% for s in recent %}
       {% set sv = s.status.value if s.status.value is defined else s.status %}
+      {% set mv = s.llm_mode.value if s.llm_mode.value is defined else s.llm_mode %}
       <tr>
         <td class="mono">{{ s.id }}</td>
         <td class="ellipsis">{{ s.filename }}</td>
         <td>{{ s.platform.value if s.platform.value is defined else s.platform }}</td>
         <td class="mono ellipsis">{{ s.package_name or '—' }}</td>
         <td><span class="status status-{{ sv }}">{{ sv }}</span></td>
+        <td><span class="mode-badge mode-{{ mv }}">{{ mv }}</span></td>
         <td class="mono">{{ s.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
         <td>
           <a class="btn-link" href="/scan/{{ s.id }}">리포트 →</a>
@@ -136,9 +156,19 @@
           throw new Error(detail || resp.statusText);
         }
         const data = await resp.json();
+        if (data.status === 'mode_change_required') {
+          status.innerHTML =
+            `<span class="error">이미 <b>${data.current_llm_mode}</b> 모드로 ` +
+            `스캔된 파일입니다. <b>${data.requested_llm_mode}</b> 모드로 재스캔하려면 ` +
+            `<a class="btn-link" href="/scan/${data.scan_id}" ` +
+            `data-rescan-mode="${data.requested_llm_mode}">리포트 페이지</a>에서 ` +
+            `재스캔 버튼을 사용하세요.</span>`;
+          return;
+        }
+        const modeTag = data.llm_mode ? ` · <b>${data.llm_mode}</b> 모드` : '';
         status.innerHTML =
           `<span class="ok">✓ 업로드 완료</span> · scan #${data.scan_id} ` +
-          `(reused=${data.reused}) · ` +
+          `(reused=${data.reused})${modeTag} · ` +
           `<a class="btn-link" href="/scan/${data.scan_id}">리포트 보기 →</a>`;
       } catch (err) {
         status.innerHTML = `<span class="error">실패: ${err.message}</span>`;

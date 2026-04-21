@@ -51,7 +51,7 @@ from app.llm.secret_classifier import classify_candidates
 from app.llm.structural_analyzer import analyze_structure
 from app.config import settings
 from app.db import engine
-from app.models import Platform, Scan, ScanStatus
+from app.models import LLMMode, Platform, Scan, ScanStatus
 
 log = logging.getLogger(__name__)
 
@@ -647,23 +647,46 @@ def _maybe_run_llm(
 
     _update(scan_id, status=ScanStatus.LLM_FILTERING)
 
+    # Mode (partial vs full) is set at upload time and stored on the Scan.
+    with Session(engine) as s:
+        sc = s.get(Scan, scan_id)
+        mode = sc.llm_mode if sc else LLMMode.PARTIAL
+    is_full = mode == LLMMode.FULL
+
+    regex_only = [c for c in candidates if c.rule_id != "entropy_high"]
+    entropy_only = [c for c in candidates if c.rule_id == "entropy_high"]
+
+    if is_full:
+        selected = regex_only + entropy_only
+    else:
+        cap = settings.llm_max_candidates_for_llm
+        selected = regex_only[:cap]
+        if len(selected) < cap:
+            selected += entropy_only[: cap - len(selected)]
+    dropped = len(candidates) - len(selected)
+
+    # Full mode can blow past the default per-scan budget. Compute the
+    # minimum needed (classifier batches + headroom for structural + retries)
+    # and raise the ceiling accordingly. In partial mode we keep the default.
+    if is_full:
+        batch = max(1, settings.llm_classifier_batch_size)
+        needed = (len(selected) + batch - 1) // batch + 2  # +structural +slack
+        budget = max(settings.llm_per_scan_budget_calls, needed)
+    else:
+        budget = settings.llm_per_scan_budget_calls
+
     try:
-        client = LLMClient()
+        client = LLMClient(budget_calls=budget)
     except LLMError as e:
         log.warning("scan %s: LLM client init failed: %s", scan_id, e)
         _update(scan_id, llm_metadata={"error": f"client_init: {e}"})
         return
 
-    regex_only = [c for c in candidates if c.rule_id != "entropy_high"]
-    entropy_only = [c for c in candidates if c.rule_id == "entropy_high"]
-    cap = settings.llm_max_candidates_for_llm
-    selected = regex_only[:cap]
-    if len(selected) < cap:
-        selected += entropy_only[: cap - len(selected)]
-    dropped = len(candidates) - len(selected)
     log.info(
-        "scan %s: LLM input — regex=%d entropy=%d → selected=%d dropped=%d (cap=%d)",
-        scan_id, len(regex_only), len(entropy_only), len(selected), dropped, cap,
+        "scan %s: LLM input (mode=%s) — regex=%d entropy=%d → selected=%d "
+        "dropped=%d budget=%d",
+        scan_id, mode.value, len(regex_only), len(entropy_only),
+        len(selected), dropped, budget,
     )
 
     confirmed = classify_candidates(selected, client)
@@ -682,6 +705,8 @@ def _maybe_run_llm(
     llm_meta: dict[str, Any] = {
         "provider": client.provider,
         "model_id": client.model_id,
+        "mode": mode.value,
+        "budget_calls": budget,
         **client.usage,
         "candidates_total": len(candidates),
         "candidates_sent_to_llm": len(selected),

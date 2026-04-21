@@ -24,6 +24,19 @@ class ScanStatus(str, Enum):
     FAILED = "failed"
 
 
+class LLMMode(str, Enum):
+    """How aggressively the LLM stage runs against the candidate set.
+
+    - PARTIAL: regex candidates first, entropy as filler, capped at
+      settings.llm_max_candidates_for_llm. Bounded cost / time.
+    - FULL: every candidate is classified, call budget is raised to cover
+      the full set. Higher cost / latency, potentially more findings.
+    """
+
+    PARTIAL = "partial"
+    FULL = "full"
+
+
 class Scan(SQLModel, table=True):
     """Top-level record for one uploaded APK/IPA analysis run."""
 
@@ -33,6 +46,7 @@ class Scan(SQLModel, table=True):
     platform: Platform
     size_bytes: int
     status: ScanStatus = Field(default=ScanStatus.PENDING)
+    llm_mode: LLMMode = Field(default=LLMMode.PARTIAL)
     error: Optional[str] = Field(default=None, sa_column=Column(Text))
     created_at: datetime = Field(default_factory=datetime.utcnow)
     completed_at: Optional[datetime] = None
