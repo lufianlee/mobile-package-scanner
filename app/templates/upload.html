@@ -1,26 +1,49 @@
 {% extends "base.html" %}
 {% block content %}
 
-<section class="card">
-  <h2>APK / IPA 업로드</h2>
-  <form id="upload-form" enctype="multipart/form-data">
-    <input type="file" name="file"
-           accept=".apk,.xapk,.apks,.aab,.ipa,.appx,.msix,.appxbundle,.zip" required>
-    <button type="submit">분석 시작</button>
-  </form>
-  <p class="hint">
-    지원 형식: <code>.apk</code> / <code>.xapk</code> / <code>.apks</code> / <code>.aab</code>
-    (Android), <code>.ipa</code> (iOS), <code>.appx</code> / <code>.msix</code> /
-    <code>.appxbundle</code> (Windows), <code>.zip</code> (소스 아카이브 — Android/iOS 자동 감지).<br>
-    파일은 SHA-256 해시로 식별됩니다. 분석 파이프라인: 정규식(L1) + 엔트로피(L2) → Bedrock Claude Sonnet 후보 필터(L3).
+<div class="hero">
+  <span class="eyebrow">APK · IPA · AAB · APPX</span>
+  <h2>모바일 바이너리 보안 분석</h2>
+  <p class="lede">
+    정규식(L1) · 엔트로피(L2) · LLM 분류(L3) 3단계 파이프라인으로 하드코딩된 비밀, 구조적
+    취약점, 과도한 권한을 탐지합니다.
   </p>
-  <div id="status" role="status" aria-live="polite"></div>
+</div>
+
+<section class="card">
+  <form id="upload-form" enctype="multipart/form-data">
+    <label class="drop-zone" id="drop-zone" for="file-input">
+      <div class="drop-icon" aria-hidden="true">↑</div>
+      <div class="drop-title">파일을 드래그하거나 <b>클릭해서 선택</b></div>
+      <div class="drop-sub">
+        SHA-256 해시로 파일을 식별합니다. 동일 파일 재업로드 시 기존 스캔이 재사용됩니다.
+      </div>
+      <div class="drop-file" id="drop-file">
+        <span class="chip" id="drop-file-ext">file</span>
+        <span class="name" id="drop-file-name">—</span>
+        <span class="size" id="drop-file-size"></span>
+      </div>
+      <input id="file-input" type="file" name="file"
+             accept=".apk,.xapk,.apks,.aab,.ipa,.appx,.msix,.appxbundle,.zip" required>
+    </label>
+
+    <div class="supported-formats">
+      <code>.apk</code><code>.xapk</code><code>.apks</code><code>.aab</code>
+      <code>.ipa</code><code>.appx</code><code>.msix</code><code>.appxbundle</code>
+      <code>.zip</code>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" id="submit-btn">분석 시작 →</button>
+      <div id="status" role="status" aria-live="polite"></div>
+    </div>
+  </form>
 </section>
 
 <section class="card">
-  <h2>최근 스캔</h2>
+  <h3>최근 스캔</h3>
   {% if recent %}
-  <table>
+  <table class="recent-table">
     <thead>
       <tr>
         <th>ID</th><th>파일</th><th>플랫폼</th><th>패키지</th>
@@ -31,16 +54,16 @@
     {% for s in recent %}
       {% set sv = s.status.value if s.status.value is defined else s.status %}
       <tr>
-        <td>{{ s.id }}</td>
+        <td class="mono">{{ s.id }}</td>
         <td class="ellipsis">{{ s.filename }}</td>
         <td>{{ s.platform.value if s.platform.value is defined else s.platform }}</td>
-        <td class="mono ellipsis">{{ s.package_name or '-' }}</td>
+        <td class="mono ellipsis">{{ s.package_name or '—' }}</td>
         <td><span class="status status-{{ sv }}">{{ sv }}</span></td>
-        <td>{{ s.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td class="mono">{{ s.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
         <td>
           <a class="btn-link" href="/scan/{{ s.id }}">리포트 →</a>
           {% if sv in ('completed', 'failed') %}
-            &nbsp;
+            &nbsp;·&nbsp;
             <a class="btn-link rescan-link" href="#" data-scan="{{ s.id }}">재스캔</a>
           {% endif %}
         </td>
@@ -54,46 +77,96 @@
 </section>
 
 <script>
-  const form = document.getElementById('upload-form');
-  const status = document.getElementById('status');
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    status.textContent = '업로드 중...';
-    try {
-      const fd = new FormData(form);
-      const resp = await fetch('/upload', { method: 'POST', body: fd });
-      if (!resp.ok) {
-        const detail = await resp.text();
-        throw new Error(detail || resp.statusText);
-      }
-      const data = await resp.json();
-      status.innerHTML =
-        `업로드 완료 (scan #${data.scan_id}, reused=${data.reused}). ` +
-        `<a href="/scan/${data.scan_id}">리포트 보기 →</a>`;
-    } catch (err) {
-      status.innerHTML = `<span class="error">실패: ${err.message}</span>`;
-    }
-  });
+  (function () {
+    const form = document.getElementById('upload-form');
+    const zone = document.getElementById('drop-zone');
+    const input = document.getElementById('file-input');
+    const fileBox = document.getElementById('drop-file');
+    const fileName = document.getElementById('drop-file-name');
+    const fileExt = document.getElementById('drop-file-ext');
+    const fileSize = document.getElementById('drop-file-size');
+    const status = document.getElementById('status');
+    const submitBtn = document.getElementById('submit-btn');
 
-  document.querySelectorAll('.rescan-link').forEach(link => {
-    link.addEventListener('click', async (ev) => {
-      ev.preventDefault();
-      const id = link.dataset.scan;
-      if (!confirm(`scan #${id}을 재분석합니다. 기존 결과는 모두 지워집니다.`)) return;
-      const orig = link.textContent;
-      link.textContent = '재스캔 중...';
+    const fmtBytes = (n) => {
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+      return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+    };
+
+    const showFile = (f) => {
+      if (!f) { zone.classList.remove('has-file'); return; }
+      fileName.textContent = f.name;
+      fileSize.textContent = fmtBytes(f.size);
+      const ext = (f.name.split('.').pop() || 'file').toLowerCase();
+      fileExt.textContent = ext;
+      zone.classList.add('has-file');
+    };
+
+    input.addEventListener('change', () => showFile(input.files[0]));
+
+    ['dragenter', 'dragover'].forEach(ev =>
+      zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add('is-dragover'); }));
+    ['dragleave', 'drop'].forEach(ev =>
+      zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove('is-dragover'); }));
+    zone.addEventListener('drop', (e) => {
+      const f = e.dataTransfer?.files?.[0];
+      if (!f) return;
+      // Reflect the dropped file on the input so the form submit picks it up.
+      const dt = new DataTransfer();
+      dt.items.add(f);
+      input.files = dt.files;
+      showFile(f);
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!input.files[0]) {
+        status.innerHTML = '<span class="error">파일을 먼저 선택하세요.</span>';
+        return;
+      }
+      submitBtn.disabled = true;
+      status.textContent = '업로드 중…';
       try {
-        const r = await fetch(`/scan/${id}/rescan`, { method: 'POST' });
-        if (!r.ok) {
-          const t = await r.text();
-          throw new Error(`HTTP ${r.status}: ${t}`);
+        const fd = new FormData(form);
+        const resp = await fetch('/upload', { method: 'POST', body: fd });
+        if (!resp.ok) {
+          const detail = await resp.text();
+          throw new Error(detail || resp.statusText);
         }
-        location.href = `/scan/${id}`;
-      } catch (e) {
-        link.textContent = orig;
-        alert('실패: ' + e.message);
+        const data = await resp.json();
+        status.innerHTML =
+          `<span class="ok">✓ 업로드 완료</span> · scan #${data.scan_id} ` +
+          `(reused=${data.reused}) · ` +
+          `<a class="btn-link" href="/scan/${data.scan_id}">리포트 보기 →</a>`;
+      } catch (err) {
+        status.innerHTML = `<span class="error">실패: ${err.message}</span>`;
+      } finally {
+        submitBtn.disabled = false;
       }
     });
-  });
+
+    document.querySelectorAll('.rescan-link').forEach(link => {
+      link.addEventListener('click', async (ev) => {
+        ev.preventDefault();
+        const id = link.dataset.scan;
+        if (!confirm(`scan #${id}을 재분석합니다. 기존 결과는 모두 지워집니다.`)) return;
+        const orig = link.textContent;
+        link.textContent = '재스캔 중…';
+        try {
+          const r = await fetch(`/scan/${id}/rescan`, { method: 'POST' });
+          if (!r.ok) {
+            const t = await r.text();
+            throw new Error(`HTTP ${r.status}: ${t}`);
+          }
+          location.href = `/scan/${id}`;
+        } catch (e) {
+          link.textContent = orig;
+          alert('실패: ' + e.message);
+        }
+      });
+    });
+  })();
 </script>
 {% endblock %}

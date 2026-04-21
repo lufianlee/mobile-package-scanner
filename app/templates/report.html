@@ -26,18 +26,19 @@
 
 {# -------- Export + actions -------- #}
 <section class="card">
-  <strong>리포트 내보내기:</strong>
-  <a class="btn-link" href="/scan/{{ scan.id }}/export.html">HTML</a> ·
-  <a class="btn-link" href="/scan/{{ scan.id }}/export.md">Markdown</a> ·
-  <a class="btn-link" href="/scan/{{ scan.id }}/export.sarif">SARIF</a> ·
-  <a class="btn-link" href="/scan/{{ scan.id }}/export.csv">CSV</a> ·
-  <a class="btn-link" href="/scan/{{ scan.id }}/export.pdf">PDF</a> ·
-  <a class="btn-link" href="/api/scan/{{ scan.id }}">JSON</a>
-  {% if status_value in ('completed', 'failed') %}
-    &nbsp; · &nbsp;
-    <button type="button" id="rescan-btn" data-scan="{{ scan.id }}">재스캔</button>
-    <span id="rescan-msg" class="hint"></span>
-  {% endif %}
+  <div class="export-bar">
+    <span class="label">내보내기</span>
+    <a class="btn-link" href="/scan/{{ scan.id }}/export.html">HTML</a>
+    <a class="btn-link" href="/scan/{{ scan.id }}/export.md">Markdown</a>
+    <a class="btn-link" href="/scan/{{ scan.id }}/export.sarif">SARIF</a>
+    <a class="btn-link" href="/scan/{{ scan.id }}/export.csv">CSV</a>
+    <a class="btn-link" href="/scan/{{ scan.id }}/export.pdf">PDF</a>
+    <a class="btn-link" href="/api/scan/{{ scan.id }}">JSON</a>
+    {% if status_value in ('completed', 'failed') %}
+      <button type="button" class="ghost" id="rescan-btn" data-scan="{{ scan.id }}">재스캔</button>
+      <span id="rescan-msg" class="hint"></span>
+    {% endif %}
+  </div>
 </section>
 
 <script>

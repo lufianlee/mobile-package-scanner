@@ -32,7 +32,7 @@ _TRAILING_SCRIPT_RE = re.compile(
 
 # Export toolbar is meaningless in a saved HTML, remove it.
 _EXPORT_TOOLBAR_RE = re.compile(
-    r'<section class="card">\s*<strong>리포트 내보내기:[\s\S]*?</section>\s*'
+    r'<section class="card">\s*<div class="export-bar">[\s\S]*?</section>\s*'
     r'<script>\s*\(function\s*\(\)\s*\{[\s\S]*?</script>',
     re.MULTILINE,
 )

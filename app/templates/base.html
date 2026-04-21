@@ -4,13 +4,19 @@
   <meta charset="utf-8">
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700;750&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header>
     <a href="/"><h1>{{ app_name }}</h1></a>
     <nav>
-      <a href="/">업로드 / 최근 스캔</a>
+      <a href="/">업로드</a>
+      <a href="/healthz">상태</a>
     </nav>
   </header>
   <main>
