@@ -4,8 +4,8 @@ import json
 import logging
 from typing import Any
 
-from app.bedrock.client import BedrockClient, BedrockError
-from app.bedrock.prompts import STRUCTURAL_SYSTEM, STRUCTURAL_USER_TEMPLATE
+from app.llm.client import LLMClient, LLMError
+from app.llm.prompts import STRUCTURAL_SYSTEM, STRUCTURAL_USER_TEMPLATE
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +29,9 @@ def analyze_structure(
     exported_components: list[dict[str, Any]],
     permissions: list[str],
     pattern_hits: list[dict[str, Any]],
-    client: BedrockClient,
+    client: LLMClient,
 ) -> dict[str, Any]:
-    """Ask Bedrock for compositional/structural vulnerabilities the SAST layer misses."""
+    """Ask the LLM for compositional/structural vulnerabilities the SAST layer misses."""
     user = STRUCTURAL_USER_TEMPLATE.format(
         platform=platform,
         package=package or "<unknown>",
@@ -44,7 +44,7 @@ def analyze_structure(
 
     try:
         resp = client.invoke_json(STRUCTURAL_SYSTEM, user, max_tokens=4096)
-    except BedrockError as e:
+    except LLMError as e:
         log.warning("structural analysis failed: %s", e)
         return {
             "findings": [],

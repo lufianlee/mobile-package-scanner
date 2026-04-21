@@ -46,9 +46,9 @@ from app.analyzer.regex_scanner import (
     scan_strings,
     scan_text,
 )
-from app.bedrock.client import BedrockClient, BedrockError
-from app.bedrock.secret_classifier import classify_candidates
-from app.bedrock.structural_analyzer import analyze_structure
+from app.llm.client import LLMClient, LLMError
+from app.llm.secret_classifier import classify_candidates
+from app.llm.structural_analyzer import analyze_structure
 from app.config import settings
 from app.db import engine
 from app.models import Platform, Scan, ScanStatus
@@ -640,23 +640,23 @@ def _maybe_run_llm(
     pattern_hits: list[dict[str, Any]],
     candidates: list[Candidate],
 ) -> None:
-    if not settings.bedrock_enabled:
-        log.info("scan %s: bedrock disabled, skipping LLM stage", scan_id)
-        _update(scan_id, llm_metadata={"skipped": "bedrock_enabled=false"})
+    if not settings.llm_enabled:
+        log.info("scan %s: LLM disabled, skipping LLM stage", scan_id)
+        _update(scan_id, llm_metadata={"skipped": "llm_enabled=false"})
         return
 
     _update(scan_id, status=ScanStatus.LLM_FILTERING)
 
     try:
-        client = BedrockClient()
-    except BedrockError as e:
-        log.warning("scan %s: bedrock client init failed: %s", scan_id, e)
+        client = LLMClient()
+    except LLMError as e:
+        log.warning("scan %s: LLM client init failed: %s", scan_id, e)
         _update(scan_id, llm_metadata={"error": f"client_init: {e}"})
         return
 
     regex_only = [c for c in candidates if c.rule_id != "entropy_high"]
     entropy_only = [c for c in candidates if c.rule_id == "entropy_high"]
-    cap = settings.bedrock_max_candidates_for_llm
+    cap = settings.llm_max_candidates_for_llm
     selected = regex_only[:cap]
     if len(selected) < cap:
         selected += entropy_only[: cap - len(selected)]
@@ -679,18 +679,22 @@ def _maybe_run_llm(
         client=client,
     )
 
+    llm_meta: dict[str, Any] = {
+        "provider": client.provider,
+        "model_id": client.model_id,
+        **client.usage,
+        "candidates_total": len(candidates),
+        "candidates_sent_to_llm": len(selected),
+        "candidates_dropped": dropped,
+        "structural_error": structural.get("error"),
+    }
+    if client.provider == "bedrock":
+        llm_meta["region"] = settings.bedrock_region
+
     _update(
         scan_id,
         confirmed_secrets=confirmed,
         structural_findings=structural.get("findings", []),
         llm_summary=structural.get("executive_summary", ""),
-        llm_metadata={
-            "model_id": settings.bedrock_model_id,
-            "region": settings.bedrock_region,
-            **client.usage,
-            "candidates_total": len(candidates),
-            "candidates_sent_to_llm": len(selected),
-            "candidates_dropped": dropped,
-            "structural_error": structural.get("error"),
-        },
+        llm_metadata=llm_meta,
     )

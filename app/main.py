@@ -41,11 +41,10 @@ async def lifespan(_app: FastAPI):
     init_db()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     log.info(
-        "%s started — bedrock_enabled=%s region=%s model=%s",
+        "%s started — llm_enabled=%s provider=%s",
         settings.app_name,
-        settings.bedrock_enabled,
-        settings.bedrock_region,
-        settings.bedrock_model_id,
+        settings.llm_enabled,
+        settings.llm_provider,
     )
     yield
 

@@ -1,4 +1,4 @@
-"""Prompt templates for Bedrock-powered candidate filtering and structural analysis.
+"""Prompt templates for LLM-powered candidate filtering and structural analysis.
 
 Design notes:
 - The model is asked to emit ONLY JSON; the client is tolerant of stray prose.

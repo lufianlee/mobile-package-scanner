@@ -6,12 +6,12 @@ from dataclasses import asdict
 from typing import Any
 
 from app.analyzer.regex_scanner import Candidate
-from app.bedrock.client import BedrockClient, BedrockError
-from app.bedrock.prompts import (
+from app.config import settings
+from app.llm.client import LLMClient, LLMError
+from app.llm.prompts import (
     SECRET_CLASSIFIER_SYSTEM,
     SECRET_CLASSIFIER_USER_TEMPLATE,
 )
-from app.config import settings
 
 log = logging.getLogger(__name__)
 
@@ -31,9 +31,9 @@ def _candidate_payload(idx: int, c: Candidate) -> dict[str, Any]:
 
 def classify_candidates(
     candidates: list[Candidate],
-    client: BedrockClient,
+    client: LLMClient,
 ) -> list[dict[str, Any]]:
-    """Filter L1+L2 candidates via Bedrock. Returns confirmed-real candidates only.
+    """Filter L1+L2 candidates via the LLM. Returns confirmed-real candidates only.
 
     On per-batch LLM failure: that batch is preserved with is_real=None and the
     error reason — so analysts can review degraded output instead of losing it.
@@ -43,7 +43,7 @@ def classify_candidates(
         return []
 
     confirmed: list[dict[str, Any]] = []
-    batch_size = max(1, settings.bedrock_classifier_batch_size)
+    batch_size = max(1, settings.llm_classifier_batch_size)
 
     for batch_start in range(0, len(candidates), batch_size):
         batch = candidates[batch_start : batch_start + batch_size]
@@ -55,7 +55,7 @@ def classify_candidates(
 
         try:
             resp = client.invoke_json(SECRET_CLASSIFIER_SYSTEM, user)
-        except BedrockError as e:
+        except LLMError as e:
             log.warning(
                 "secret classifier batch %d-%d failed: %s; preserving as degraded",
                 batch_start, batch_start + len(batch), e,
