@@ -16,6 +16,7 @@ from app.analyzer import (
     applink,
     appx,
     arsc_resolver,
+    attack_surface,
     backup_rules,
     code_sast,
     dependencies,
@@ -283,6 +284,8 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
 
     ms_findings = manifest_security.analyze_manifest(xml_root, app.package_name,
                                                      resolver=resolver)
+    attack_surface_model = attack_surface.analyze(
+        xml_root, app.package_name or "", resolver=resolver)
     manifest_meta = manifest_security.collect_metadata(xml_root, resolver=resolver)
     perms_classified = permissions_db.classify(app.permissions)
     nsc_result = network_security.analyze_all(extract_to)
@@ -381,6 +384,7 @@ def _run_android(scan_id: int, apk_path: Path, workdir: Path) -> None:
         file_provider=file_provider_result,
         manifest_metadata=manifest_meta,
         resolved_metadata_secrets=resolved_md_secrets,
+        attack_surface=attack_surface_model,
     )
 
     # ---- L3 LLM filter ----
@@ -484,6 +488,7 @@ def _run_ios(scan_id: int, ipa_path: Path, workdir: Path) -> None:
         ats_analysis=ats_result,
         dependencies=deps_result,
         provisioning_profiles=profiles,
+        attack_surface=attack_surface.analyze_ios(app.url_schemes, app.bundle_id or ""),
     )
 
     _maybe_run_llm(

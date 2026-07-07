@@ -28,6 +28,53 @@ def _findings_table(items: list[dict], cols: list[tuple[str, str]]) -> str:
     return "\n".join([header, sep, *rows])
 
 
+_REACH_LABEL = {
+    "any_app": "설치된 모든 앱(권한 불필요)",
+    "browser": "원격 웹/브라우저 링크",
+    "same_signature": "동일 서명 앱만",
+    "restricted_unknown": "권한 필요(강도 미상)",
+    "url_scheme": "URL scheme",
+}
+
+
+def _attack_surface_md(asm: dict[str, Any]) -> str:
+    summ = asm.get("summary", {})
+    lines = [
+        SECTION + "## 공격 표면 (Attack Surface)\n",
+        f"- **노출 점수**: {summ.get('exposure_score', 0)}/100 (높을수록 공격 표면이 큼)",
+        f"- **외부 노출 진입점**: {summ.get('exported_components', 0)} "
+        f"/ 전체 컴포넌트 {summ.get('total_components', 0)}",
+        f"- **노출 provider**: {summ.get('exported_providers', 0)} · "
+        f"**브라우저 딥링크**: {summ.get('browsable_deeplinks', 0)} · "
+        f"**무보호 노출**: {summ.get('unprotected_exported', 0)}",
+    ]
+    flags = asm.get("app_flags") or {}
+    if flags:
+        lines.append(
+            f"- **앱 플래그**: debuggable={flags.get('debuggable')} · "
+            f"allowBackup={flags.get('allow_backup')} · "
+            f"cleartext={flags.get('uses_cleartext_traffic')} · "
+            f"NSC={flags.get('network_security_config')}")
+    lines.append("")
+    rows = []
+    for ep in asm.get("entry_points", []):
+        rows.append({
+            "sev": ep.get("exposure", ""),
+            "type": ep.get("type", ""),
+            "name": ep.get("name", ""),
+            "reach": _REACH_LABEL.get(ep.get("reachability", ""),
+                                      ep.get("reachability", "")),
+            "perm": ep.get("permission") or "-",
+            "scenario": ep.get("attack_scenario", ""),
+        })
+    lines.append(_findings_table(
+        rows,
+        [("심각도", "sev"), ("유형", "type"), ("이름", "name"),
+         ("도달 경로", "reach"), ("권한", "perm"), ("공격 시나리오", "scenario")],
+    ))
+    return "\n".join(lines)
+
+
 def render(scan: Any) -> str:
     parts: list[str] = []
 
@@ -47,6 +94,10 @@ def render(scan: Any) -> str:
 
     if scan.llm_summary:
         parts.append(SECTION + "## 경영진 요약 (LLM)\n\n" + scan.llm_summary)
+
+    asm = getattr(scan, "attack_surface", None) or {}
+    if asm.get("summary"):
+        parts.append(_attack_surface_md(asm))
 
     if scan.structural_findings:
         parts.append(SECTION + f"## 구조적 취약점 (LLM) — {len(scan.structural_findings)}건\n")

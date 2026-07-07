@@ -87,6 +87,10 @@ class Scan(SQLModel, table=True):
     manifest_metadata: dict = Field(default_factory=dict, sa_column=Column(JSON))
     resolved_metadata_secrets: list = Field(default_factory=list, sa_column=Column(JSON))
 
+    # Phase 5: consolidated attack-surface model (exported entry points,
+    # reachability/attacker classification, exposure score).
+    attack_surface: dict = Field(default_factory=dict, sa_column=Column(JSON))
+
     # Secrets / LLM stage
     regex_candidates: list = Field(default_factory=list, sa_column=Column(JSON))
     entropy_candidates: list = Field(default_factory=list, sa_column=Column(JSON))

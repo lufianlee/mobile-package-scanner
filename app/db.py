@@ -24,6 +24,7 @@ engine = create_engine(settings.db_url, connect_args=_connect_args)
 # the value — match that convention so ORM reads don't raise LookupError.
 _SQLITE_ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("scan", "llm_mode", "VARCHAR NOT NULL DEFAULT 'PARTIAL'"),
+    ("scan", "attack_surface", "JSON"),
 ]
 
 

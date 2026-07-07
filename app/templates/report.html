@@ -123,6 +123,85 @@
 </section>
 {% endif %}
 
+{# -------- Attack surface -------- #}
+{% if scan.attack_surface and scan.attack_surface.summary %}
+{% set as = scan.attack_surface %}
+{% set asum = as.summary %}
+{% set reach_label = {
+     'any_app': '설치된 모든 앱 (권한 불필요)',
+     'browser': '원격 웹/브라우저 링크',
+     'same_signature': '동일 서명 앱만',
+     'restricted_unknown': '권한 필요(강도 미상)'} %}
+<section class="card">
+  <h3>공격 표면 (Attack Surface)</h3>
+  <p>
+    <strong>노출 점수: {{ asum.exposure_score }}/100</strong> (높을수록 공격 표면이 큼) ·
+    외부 노출 진입점 <strong>{{ asum.exported_components }}</strong> /
+    전체 컴포넌트 {{ asum.total_components }}개
+  </p>
+  <div class="dash-grid">
+    <div>
+      <h4>노출 심각도</h4>
+      <ul>{% for k, v in asum.exposure_counts.items() %}{% if v %}<li><span class="sev-tag sev-{{ k }}">{{ k }}</span> {{ v }}</li>{% endif %}{% endfor %}</ul>
+    </div>
+    <div>
+      <h4>도달 경로 (누가 접근 가능한가)</h4>
+      <ul>{% for k, v in asum.by_reachability.items() %}<li>{{ reach_label.get(k, k) }}: <strong>{{ v }}</strong></li>{% endfor %}</ul>
+    </div>
+    <div>
+      <h4>유형별</h4>
+      <ul>
+        {% for k, v in asum.by_type.items() %}<li>{{ k }}: <strong>{{ v }}</strong></li>{% endfor %}
+        {% if asum.exported_providers %}<li class="hint">노출 provider {{ asum.exported_providers }} · 브라우저 딥링크 {{ asum.browsable_deeplinks }}</li>{% endif %}
+      </ul>
+    </div>
+  </div>
+
+  {% if as.app_flags %}
+  <p class="kv"><strong>앱 플래그</strong> ·
+    debuggable={{ as.app_flags.debuggable }} ·
+    allowBackup={{ as.app_flags.allow_backup }} ·
+    cleartext={{ as.app_flags.uses_cleartext_traffic }} ·
+    NSC={{ as.app_flags.network_security_config }}</p>
+  {% endif %}
+
+  {% if as.entry_points %}
+  {# entry_points arrive pre-sorted most-exposed-first from the analyzer. #}
+  <h4 style="margin-top:1rem">진입점 상세 · {{ as.entry_points|length }}건</h4>
+  {% for ep in as.entry_points %}
+    <article class="finding severity-{{ ep.exposure }}">
+      <h4>
+        <span class="sev-tag sev-{{ ep.exposure }}">{{ ep.exposure }}</span>
+        <span class="cat">{{ ep.type }}</span>
+        <span class="mono">{{ ep.name }}</span>
+      </h4>
+      <p class="kv"><strong>도달 경로</strong> · {{ reach_label.get(ep.reachability, ep.reachability) }}
+        — {{ ep.attacker }}</p>
+      {% if ep.permission %}<p class="kv"><strong>권한 게이트</strong> · <span class="mono">{{ ep.permission }}</span>
+        (protectionLevel: {{ ep.permission_protection or 'unknown' }})</p>{% endif %}
+      {% if ep.deep_link and ep.deep_link.hosts or (ep.deep_link and ep.deep_link.schemes) %}
+        <p class="kv"><strong>딥링크</strong> ·
+          scheme={{ ep.deep_link.schemes|join(', ') or '-' }} ·
+          host={{ ep.deep_link.hosts|join(', ') or '-' }} ·
+          autoVerify={{ ep.deep_link.auto_verify }}</p>
+      {% endif %}
+      {% if ep.provider %}
+        <p class="kv"><strong>provider</strong> ·
+          authorities=<span class="mono">{{ ep.provider.authorities or '-' }}</span>
+          {% if ep.provider.grant_uri_permissions %} · grantUriPermissions=true{% endif %}
+          {% if ep.provider.read_permission %} · read={{ ep.provider.read_permission }}{% endif %}
+          {% if ep.provider.write_permission %} · write={{ ep.provider.write_permission }}{% endif %}</p>
+      {% endif %}
+      {% if ep.attack_scenario %}<p class="kv"><strong>공격 시나리오</strong> · {{ ep.attack_scenario }}</p>{% endif %}
+      {% if ep.risk_factors %}<ul class="evidence">{% for rf in ep.risk_factors %}<li>{{ rf }}</li>{% endfor %}</ul>{% endif %}
+    </article>
+  {% endfor %}
+  {% else %}
+  <p class="hint">외부로 노출된 진입점이 없습니다.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 {# -------- LLM executive summary -------- #}
 {% if scan.llm_summary %}
 <section class="card">

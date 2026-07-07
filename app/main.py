@@ -289,6 +289,7 @@ def rescan(
         scan.appx_info = {}
         scan.source_archive = {}
         scan.risk_dashboard = {}
+        scan.attack_surface = {}
         scan.regex_candidates = []
         scan.entropy_candidates = []
         scan.confirmed_secrets = []
